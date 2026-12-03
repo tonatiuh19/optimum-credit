@@ -27,8 +27,13 @@ describe("admin dashboard — score drop regression", () => {
     pool = createIntegrationTestPool();
     app = createServer();
 
+    // Never "first admin by id": TiDB ids are not ordered, so a concurrent test's fixture
+    // (e.g. funding's underwriter) can be lowest and turn every call into a 403.
     const [admins] = await pool.query<RowDataPacket[]>(
-      `SELECT id, email FROM admins ORDER BY id ASC LIMIT 1`,
+      `SELECT id, email FROM admins
+       WHERE status = 'active' AND role IN ('super_admin','admin')
+         AND email NOT LIKE '%@example.test' AND email NOT LIKE '%@affiliate.test'
+       ORDER BY id ASC LIMIT 1`,
     );
     if (!admins[0]) throw new Error("No admin for dashboard test");
     adminToken = await createSession(

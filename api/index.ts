@@ -76420,18 +76420,24 @@ function buildApp() {
         [st.start, st.end],
       );
       const [[inv]] = await pool.query<RowDataPacket[]>(
-        `SELECT id, status, total_usd, hosted_invoice_url, invoice_pdf_url, error_message, created_at
+        `SELECT id, status, total_usd, hosted_invoice_url, invoice_pdf_url, error_message, created_at, lines_json
          FROM billing_invoices WHERE period_month = ?`,
         [month],
       );
+      // An invoiced month shows what was billed (lines frozen at invoice time), not today's prices —
+      // a later price change (e.g. Dec 2026 $582 → $671) must never rewrite past months.
+      const frozenLines = inv ? parseWizardJsonField<typeof st.lines>(inv.lines_json as any) : null;
+      const lines = frozenLines && Array.isArray(frozenLines) && frozenLines.length ? frozenLines : st.lines;
+      const total_usd = frozenLines && Array.isArray(frozenLines) && frozenLines.length ? Number(inv!.total_usd) : st.total_usd;
+      if (inv) delete (inv as any).lines_json;
       const num = (v: unknown) => Math.round(Number(v || 0) * 1e4) / 1e4;
       res.json({
         month,
         billing_start_at: st.billingStart ? st.billingStart.toISOString() : null,
         stripe_configured: !!stripeSecretKey(),
         customer_email: await billingCustomerEmail(),
-        lines: st.lines,
-        total_usd: st.total_usd,
+        lines,
+        total_usd,
         projection:
           st.billingStart && Date.now() < st.end.getTime() && st.billingStart < st.end
             ? projectBillingLines(st.lines, {

@@ -47,7 +47,8 @@ describe("platform billing routes", () => {
     expect(s.body.usage).not.toHaveProperty("twilio");
     const suite = s.body.plan.filter((p: any) => p.service === "suite");
     expect(suite).toHaveLength(6);
-    expect(Math.round(suite.reduce((t: number, p: any) => t + p.unit_price_usd, 0) * 100)).toBe(58200);
+    // Current price list: $671 since the December 2026 change (billing_price_changes).
+    expect(Math.round(suite.reduce((t: number, p: any) => t + p.unit_price_usd, 0) * 100)).toBe(67100);
     expect(s.body.plan).toEqual(expect.arrayContaining([{ action: "mcp_tool_call", service: "mcp", unit: "call", unit_price_usd: 0.01 }]));
     const p = await request(app).get("/api/admin/billing/prices").set("Authorization", `Bearer ${allowed}`);
     const suitePrices = p.body.prices.filter((x: any) => x.service === "suite");
