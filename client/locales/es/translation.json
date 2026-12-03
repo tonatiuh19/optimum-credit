@@ -836,8 +836,13 @@
         "story_mention": "Te mencionó en su historia",
         "story_reply": "Respondió a tu historia",
         "sticker": "Sticker",
-        "unsupported": "Contenido que Meta no muestra aquí",
-        "open": "Abrir"
+        "unsupported": "No disponible vía Meta · ábrelo en Instagram",
+        "open": "Abrir",
+        "outbound": {
+          "story_mention": "Los mencionamos en nuestra historia",
+          "story_reply": "Respondimos a su historia",
+          "share": "Compartimos una publicación"
+        }
       }
     },
     "phoneNumbersTitle": "Números OFG",

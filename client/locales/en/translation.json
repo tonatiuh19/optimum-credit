@@ -836,8 +836,13 @@
         "story_mention": "Mentioned you in their story",
         "story_reply": "Replied to your story",
         "sticker": "Sticker",
-        "unsupported": "Content Meta can't show here",
-        "open": "Open"
+        "unsupported": "Not available via Meta · open in Instagram",
+        "open": "Open",
+        "outbound": {
+          "story_mention": "Mentioned them in our story",
+          "story_reply": "Replied to their story",
+          "share": "We shared a post"
+        }
       }
     },
     "phoneNumbersTitle": "OFG phone numbers",

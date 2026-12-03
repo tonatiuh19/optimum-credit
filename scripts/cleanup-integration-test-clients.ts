@@ -111,6 +111,26 @@ async function main() {
     }
     const deleted = await purgeAllIntegrationTestClients(pool);
     console.log(`Deleted ${deleted} client row(s).`);
+    // Social DM test senders (socialDm.integration.test: social_user_id "sdm<timestamp>_…") — they showed
+    // up in the live Social inbox when a run was cut off before its afterAll.
+    const socialRx = "^sdm[0-9]{10,}_";
+    await pool.query(
+      `DELETE m FROM conversation_messages m JOIN conversations cv ON cv.id = m.conversation_id
+       JOIN conversation_unknown_contacts u ON u.id = cv.unknown_contact_id WHERE u.social_user_id REGEXP ?`,
+      [socialRx],
+    );
+    await pool.query(
+      `DELETE cv FROM conversations cv JOIN conversation_unknown_contacts u ON u.id = cv.unknown_contact_id
+       WHERE u.social_user_id REGEXP ?`,
+      [socialRx],
+    );
+    const [soc] = await pool.query(`DELETE FROM conversation_unknown_contacts WHERE social_user_id REGEXP ?`, [socialRx]);
+    const socDeleted = Number((soc as { affectedRows?: number }).affectedRows ?? 0);
+    if (socDeleted) console.log(`Deleted ${socDeleted} test social sender(s).`);
+    // Event-marketing fixtures ("Vitest School", slug vt-…): child rows cascade from the company.
+    const [ev] = await pool.query(`DELETE FROM event_companies WHERE slug LIKE 'vt-%' OR name LIKE 'Vitest%'`);
+    const evDeleted = Number((ev as { affectedRows?: number }).affectedRows ?? 0);
+    if (evDeleted) console.log(`Deleted ${evDeleted} test event compan(ies).`);
   } finally {
     await pool.end();
   }

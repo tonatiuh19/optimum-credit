@@ -1851,14 +1851,17 @@ export default function AdminConversations() {
                 {t("conversations.guideShow")}
               </Button>
             )}
-            <Button
-              size="sm"
-              onClick={() => setComposeOpen(true)}
-              className="inline-flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              {t("conversations.newMessage")}
-            </Button>
+            {/* Instagram / Facebook: Meta only lets us reply — people message first, so no compose here. */}
+            {hubChannel !== "social" && (
+              <Button
+                size="sm"
+                onClick={() => setComposeOpen(true)}
+                className="inline-flex items-center gap-1.5 animate-in fade-in-0 duration-200"
+              >
+                <Plus className="w-4 h-4" />
+                {t("conversations.newMessage")}
+              </Button>
+            )}
           </div>
         }
       />

@@ -13,7 +13,7 @@ describe("SocialMessageAttachments", () => {
     );
     const box = screen.getByTestId("social-message-attachments");
     expect(box.textContent).toContain("Mentioned you in their story");
-    expect(box.textContent).toContain("Content Meta can't show here");
+    expect(box.textContent).toContain("Not available via Meta · open in Instagram");
     expect(box.querySelectorAll("a")).toHaveLength(1);
     expect(box.querySelector("a")?.getAttribute("rel")).toBe("noopener noreferrer");
   });
@@ -24,5 +24,13 @@ describe("SocialMessageAttachments", () => {
       <SocialMessageAttachments metadata={{ attachments: [{ type: "image", url: "https://cdn/i" }] }} mediaShown outbound />,
     );
     expect(container.innerHTML).toBe("");
+  });
+
+  it("words story mentions by direction", () => {
+    const meta = { attachments: [{ type: "story_mention", url: null }] };
+    const { rerender } = render(<SocialMessageAttachments metadata={meta} mediaShown={false} outbound={false} />);
+    expect(screen.getByTestId("social-message-attachments").textContent).toContain("Mentioned you in their story");
+    rerender(<SocialMessageAttachments metadata={meta} mediaShown={false} outbound />);
+    expect(screen.getByTestId("social-message-attachments").textContent).toContain("Mentioned them in our story");
   });
 });

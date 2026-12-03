@@ -19,6 +19,8 @@ const ICONS: Record<string, LucideIcon> = {
   unsupported: TriangleAlert,
 };
 const KNOWN = new Set(Object.keys(ICONS));
+/** Kinds whose wording depends on who sent it ("you" vs "us"). */
+const OUTBOUND_LABEL = new Set(["story_mention", "story_reply", "share"]);
 
 /** Attachments saved in a Meta message's metadata (webhook or past-DM import). */
 export function socialMessageAttachments(metadata: unknown): SocialAttachment[] {
@@ -72,7 +74,13 @@ export function SocialMessageAttachments({
             )}
           >
             <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />
-            <span className="font-medium">{t(`conversations.social.attachment.${kind}`)}</span>
+            <span className="font-medium">
+              {t(
+                outbound && OUTBOUND_LABEL.has(kind)
+                  ? `conversations.social.attachment.outbound.${kind}`
+                  : `conversations.social.attachment.${kind}`,
+              )}
+            </span>
             {a.url && (
               <a
                 href={a.url}
