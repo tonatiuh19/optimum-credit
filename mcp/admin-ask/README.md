@@ -88,6 +88,9 @@ Claude must collect fields, call with `confirm=false` (preview), show the user, 
 | `send_wa` | **Alias for `send_whatsapp`** |
 | `send_contact_whatsapp` | WhatsApp to CRM Contact (address book); dry-run → confirm; hub + `contacts.admin_notes` |
 | `list_sms` | Read recent SMS/call/WhatsApp hub messages for a client (optional `channel` filter); call rows include `call_insights_status` + short `insights_summary` when ready |
+| `list_blocked_clients` | Clients CRC cannot work (Blocked tab): returns **every** client matching `blocked` = any (default) / crc / stalled / a reason (`invalid_login`, `monitoring_error`, `billing_lapsed`, `new_report`, `missing_documents`), optional `language`, `q`; each with open blocks (`block_id`, reason, since, note), `stalled_days`, owner, plus counts |
+| `set_client_block` | Block a client in CRC with a reason (+ optional note); re-blocking a fixed reason reopens it. Dry-run then confirm |
+| `mark_client_block_fixed` | Fix one block by `block_id` or `client_id` + `reason`; note required (kept as history). Dry-run then confirm |
 | `list_social_inbox` | Instagram + Facebook DM inbox (Conversations → Social): name, @username, `client_id` when linked, platform, last message, unread, assignee and Meta's reply window (`standard` ≤24h, `human_agent` ≤7 days, `closed`). Your threads, or all for a release manager. Filters: `platform`, `view`, `q` |
 | `get_social_thread` | One Instagram / Facebook thread by `conversation_id`: messages oldest→newest + reply window |
 | `send_social_reply` | Reply on Instagram / Facebook by `conversation_id` (text, max 1000 chars). Dry-run then confirm; refused when Meta's 7-day window is closed; after 24h it goes with the Human Agent tag. `assign_conversation` / `set_conversation_status` also take `unknown_contact_id` for social senders |

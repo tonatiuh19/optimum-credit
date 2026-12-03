@@ -3293,6 +3293,8 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "assign_conversation",
   "review_client_document",
   "send_social_reply",
+  "set_client_block",
+  "mark_client_block_fixed",
 ]);
 
 /** Writes that reach someone outside OFG (SMS / WhatsApp / email). MCP clients
@@ -5736,6 +5738,53 @@ export const ADMIN_AI_TOOLS: Array<{
         confirm_phrase: { type: "string" },
       },
       required: [],
+    },
+  },
+  {
+    name: "list_blocked_clients",
+    description:
+      "Clients CRC cannot work (Blocked tab): open CRC blocks (invalid_login, monitoring_error, billing_lapsed, new_report, missing_documents) and/or stalled clients (active/onboarding, last progress round 35+ days ago). Returns EVERY matching client (not paged, up to 2000) with id, name, email, phone, status, stage, language, owner, each open block (block_id, reason, since, note) and days stalled, plus counts per reason. Filter: blocked=any (default) | crc | stalled | <reason>; optional language (en|es) and q (name/email/phone). Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        blocked: { type: "string", enum: ["any", "crc", "stalled", "invalid_login", "monitoring_error", "billing_lapsed", "new_report", "missing_documents"] },
+        language: { type: "string", enum: ["en", "es"] },
+        q: { type: "string", description: "Search name, email or phone" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "set_client_block",
+    description:
+      'Mark a client blocked in CRC with a reason (shows the red badge + Blocked tab). Re-blocking a previously fixed reason reopens it. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        client_id: { type: "integer" },
+        reason: { type: "string", enum: ["invalid_login", "monitoring_error", "billing_lapsed", "new_report", "missing_documents"] },
+        note: { type: "string", description: "Optional context (max 500)" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["client_id", "reason"],
+    },
+  },
+  {
+    name: "mark_client_block_fixed",
+    description:
+      'Mark one open CRC block fixed (removes the badge, kept as history). Pass block_id (from list_blocked_clients) or client_id + reason. A note of what was done is required (3–500 chars). ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        block_id: { type: "integer" },
+        client_id: { type: "integer" },
+        reason: { type: "string", enum: ["invalid_login", "monitoring_error", "billing_lapsed", "new_report", "missing_documents"] },
+        note: { type: "string" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["note"],
     },
   },
   {
@@ -19568,6 +19617,11 @@ async function executeAdminAiTool(
           ? await assignClientConversationsCore(clientId, ctx.adminId, assignee)
           : await setClientConversationStatusCore(clientId, ctx.adminId, String(args.status)),
       );
+    }
+
+    if (name === "list_blocked_clients" || name === "set_client_block" || name === "mark_client_block_fixed") {
+      if (scope) return { ok: false, error: "forbidden", message: "Blocked-client tools are not available to affiliate accounts" };
+      return await mcpClientBlockTool(name, args, ctx.adminId);
     }
 
     if (name === "list_social_inbox" || name === "get_social_thread" || name === "send_social_reply") {
@@ -40949,6 +41003,109 @@ export async function markClientCrcBlockFixed(opts: { clientId: number; blockId:
   );
   const status = (await loadClientBlockStatus([opts.clientId])).get(opts.clientId);
   return { status: 200, body: { ok: true, block_status: status } };
+}
+
+/** MCP: list_blocked_clients / set_client_block / mark_client_block_fixed. */
+async function mcpClientBlockTool(name: string, args: Record<string, unknown>, adminId: number): Promise<AdminAiToolResult> {
+  const reasonArg = String(args.reason || "");
+  const isReason = (CRC_BLOCK_REASONS as readonly string[]).includes(reasonArg);
+  if (name === "list_blocked_clients") {
+    const filter = clientBlockedFilterSql(String(args.blocked || "any"));
+    if (!filter) return { ok: false, error: "invalid_args", message: "blocked must be any, crc, stalled or a reason" };
+    const where = [filter.sql];
+    const params: unknown[] = [...filter.params];
+    if (args.language === "en" || args.language === "es") {
+      where.push("c.preferred_language = ?");
+      params.push(args.language);
+    }
+    const q = String(args.q || "").trim().slice(0, 120);
+    if (q) {
+      const like = likeContains(q);
+      where.push(`(c.first_name LIKE ? ESCAPE '!' OR c.last_name LIKE ? ESCAPE '!' OR c.email LIKE ? ESCAPE '!' OR c.phone LIKE ? ESCAPE '!')`);
+      params.push(like, like, like, like);
+    }
+    const LIMIT = 2000;
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT c.id, c.first_name, c.last_name, c.email, c.phone, c.status, c.pipeline_stage, c.preferred_language,
+              CONCAT(a.first_name, ' ', a.last_name) AS owner
+       FROM clients c LEFT JOIN admins a ON a.id = c.assigned_admin_id
+       WHERE ${where.join(" AND ")} ORDER BY c.last_name, c.first_name, c.id LIMIT ?`,
+      [...params, LIMIT + 1],
+    );
+    const truncated = rows.length > LIMIT;
+    const list = rows.slice(0, LIMIT);
+    const status = await loadClientBlockStatus(list.map((r) => Number(r.id)));
+    return {
+      ok: true,
+      data: {
+        filter: String(args.blocked || "any"),
+        count: list.length,
+        truncated,
+        counts: await loadClientBlockedCounts(),
+        clients: list.map((r) => {
+          const st = status.get(Number(r.id));
+          return {
+            client_id: Number(r.id),
+            name: `${r.first_name || ""} ${r.last_name || ""}`.trim(),
+            email: r.email ?? null,
+            phone: r.phone ?? null,
+            status: r.status,
+            stage: r.pipeline_stage,
+            language: r.preferred_language ?? null,
+            owner: r.owner ? String(r.owner).trim() : null,
+            blocks: (st?.crc_blocks ?? []).map((b) => ({ block_id: b.id, reason: b.reason, since: b.blocked_at, note: b.note })),
+            stalled_days: st?.stalled_days ?? null,
+          };
+        }),
+      },
+    };
+  }
+  const clientId = Number(args.client_id) || 0;
+  if (name === "set_client_block") {
+    if (!clientId || !isReason) return { ok: false, error: "invalid_args", message: "client_id and a valid reason are required" };
+    const note = String(args.note || "").trim().slice(0, 500) || null;
+    const [[c]] = await pool.query<RowDataPacket[]>(`SELECT id, first_name, last_name, status FROM clients WHERE id = ? LIMIT 1`, [clientId]);
+    if (!c) return { ok: false, error: "not_found", message: "Client not found" };
+    const [[open]] = await pool.query<RowDataPacket[]>(`SELECT id FROM client_crc_blocks WHERE client_id = ? AND reason = ? AND fixed_at IS NULL`, [clientId, reasonArg]);
+    const preview = { client: `${c.first_name || ""} ${c.last_name || ""}`.trim(), client_status: c.status, reason: reasonArg, note, already_blocked: !!open };
+    if (open) return { ok: true, data: { ...preview, unchanged: true, message: "Already blocked for this reason" } };
+    const gate = adminAiWriteConfirmed(args);
+    if (!gate.ok) return { ok: true, dry_run: true, preview, message: (gate as { message?: string }).message };
+    await pool.query(
+      `INSERT INTO client_crc_blocks (client_id, reason, source, source_ref, note, blocked_at, created_by_admin_id)
+       VALUES (?, ?, 'manual', 'mcp', ?, NOW(), ?)
+       ON DUPLICATE KEY UPDATE fixed_at = NULL, fixed_by_admin_id = NULL, fixed_note = NULL, source = 'manual',
+         source_ref = 'mcp', note = VALUES(note), blocked_at = NOW(), created_by_admin_id = VALUES(created_by_admin_id)`,
+      [clientId, reasonArg, note, adminId],
+    );
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'client.crc_block_set', 'client', ?, ?, 'success')`,
+      [adminId, clientId, JSON.stringify({ reason: reasonArg, note, via: "mcp" })],
+    );
+    return { ok: true, data: { ...preview, blocked: true, block_status: (await loadClientBlockStatus([clientId])).get(clientId) } };
+  }
+  // mark_client_block_fixed
+  let blockId = Number(args.block_id) || 0;
+  if (!blockId && clientId && isReason) {
+    const [[b]] = await pool.query<RowDataPacket[]>(`SELECT id FROM client_crc_blocks WHERE client_id = ? AND reason = ? AND fixed_at IS NULL`, [clientId, reasonArg]);
+    blockId = b ? Number(b.id) : 0;
+  }
+  if (!blockId) return { ok: false, error: "not_found", message: "No open block found (pass block_id from list_blocked_clients, or client_id + reason)" };
+  const [[blk]] = await pool.query<RowDataPacket[]>(
+    `SELECT b.id, b.client_id, b.reason, b.fixed_at, c.first_name, c.last_name FROM client_crc_blocks b JOIN clients c ON c.id = b.client_id WHERE b.id = ?`,
+    [blockId],
+  );
+  if (!blk || blk.fixed_at) return { ok: false, error: "not_found", message: "No open block with that id (already fixed?)" };
+  const note = String(args.note || "").trim();
+  if (note.length < 3) return { ok: false, error: "invalid_args", message: "A short note of what was done is required (3–500 characters)" };
+  const preview = { client: `${blk.first_name || ""} ${blk.last_name || ""}`.trim(), client_id: Number(blk.client_id), reason: String(blk.reason), note: note.slice(0, 500) };
+  const gate = adminAiWriteConfirmed(args);
+  if (!gate.ok) return { ok: true, dry_run: true, preview, message: (gate as { message?: string }).message };
+  const out = await markClientCrcBlockFixed({ clientId: Number(blk.client_id), blockId, adminId, note });
+  return out.status === 200
+    ? { ok: true, data: { ...preview, fixed: true, block_status: out.body.block_status } }
+    : { ok: false, error: String(out.body.code || "failed"), message: String(out.body.error || "Could not mark fixed") };
 }
 
 /** Sets row.block_status on each row (idKey = the client id column). */

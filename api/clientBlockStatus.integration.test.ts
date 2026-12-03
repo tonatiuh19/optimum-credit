@@ -3,7 +3,7 @@ import "dotenv/config";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "mysql2/promise";
 import request from "supertest";
-import { loadClientBlockStatus, CLIENT_STALLED_AFTER_DAYS, createServer, createSession } from "./index";
+import { loadClientBlockStatus, CLIENT_STALLED_AFTER_DAYS, createServer, createSession, executeAdminAiTool } from "./index";
 import { cleanupIntegrationTestClients, createIntegrationTestPool } from "./testDbCleanup";
 
 const RUN = `vcb${Date.now()}`;
@@ -108,5 +108,60 @@ describe("Blocked tab API: filter, counts, mark fixed", () => {
     expect(ids(await list("crc"))).not.toContain(target);
     await pool.query(`DELETE FROM audit_logs WHERE action = 'client.crc_block_fixed' AND entity_id = ?`, [target]);
     await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: [target] });
+  });
+});
+
+describe("MCP: list_blocked_clients / set_client_block / mark_client_block_fixed", () => {
+  const CESAR = 90001;
+  const OK = { confirm: true, confirm_phrase: "CONFIRM" };
+  const run = (name: string, args: Record<string, unknown>) => executeAdminAiTool(name, args, { adminId: CESAR }) as Promise<any>;
+  let a = 0;
+  let b = 0;
+
+  beforeAll(async () => {
+    a = await client("active", "mcpa");
+    b = await client("active", "mcpb");
+  }, 60_000);
+  afterAll(async () => {
+    await pool.query(`DELETE FROM audit_logs WHERE action IN ('client.crc_block_set','client.crc_block_fixed') AND entity_id IN (?, ?)`, [a, b]);
+    await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: [a, b] });
+  }, 60_000);
+
+  it("set: dry-run writes nothing, CONFIRM blocks, repeat is unchanged", async () => {
+    const dry = await run("set_client_block", { client_id: a, reason: "invalid_login" });
+    expect(dry).toMatchObject({ ok: true, dry_run: true });
+    expect((await loadClientBlockStatus([a])).get(a)!.crc_blocks).toEqual([]);
+    expect(await run("set_client_block", { client_id: a, reason: "invalid_login", note: "CRC login rejected", ...OK })).toMatchObject({ ok: true, data: { blocked: true } });
+    expect(await run("set_client_block", { client_id: a, reason: "invalid_login", ...OK })).toMatchObject({ data: { unchanged: true } });
+    expect((await run("set_client_block", { client_id: a, reason: "nope", ...OK })).error).toBe("invalid_args");
+    await run("set_client_block", { client_id: b, reason: "billing_lapsed", ...OK });
+  });
+
+  it("list returns every match for the filter, with blocks and counts", async () => {
+    const all = await run("list_blocked_clients", { blocked: "crc", q: RUN });
+    const ids = all.data.clients.map((c: any) => c.client_id);
+    expect(ids).toEqual(expect.arrayContaining([a, b]));
+    expect(all.data.truncated).toBe(false);
+    const one = await run("list_blocked_clients", { blocked: "invalid_login", q: RUN });
+    expect(one.data.clients.map((c: any) => c.client_id)).toEqual([a]);
+    expect(one.data.clients[0].blocks[0]).toMatchObject({ reason: "invalid_login", note: "CRC login rejected" });
+    expect(all.data.counts.reasons.billing_lapsed).toBeGreaterThanOrEqual(1);
+    expect((await run("list_blocked_clients", { blocked: "bogus" })).error).toBe("invalid_args");
+  });
+
+  it("fix: note required, dry-run, fix by client_id + reason, then re-block reopens it", async () => {
+    expect((await run("mark_client_block_fixed", { client_id: a, reason: "invalid_login", note: "x", ...OK })).error).toBe("invalid_args");
+    expect(await run("mark_client_block_fixed", { client_id: a, reason: "invalid_login", note: "New login updated" })).toMatchObject({ dry_run: true });
+    expect(await run("mark_client_block_fixed", { client_id: a, reason: "invalid_login", note: "New login updated", ...OK })).toMatchObject({ ok: true, data: { fixed: true } });
+    expect((await run("mark_client_block_fixed", { client_id: a, reason: "invalid_login", note: "again", ...OK })).error).toBe("not_found");
+    await run("set_client_block", { client_id: a, reason: "invalid_login", ...OK });
+    expect((await loadClientBlockStatus([a])).get(a)!.crc_blocks.map((x) => x.reason)).toEqual(["invalid_login"]);
+  });
+
+  it("affiliates are refused", async () => {
+    const [[aff]] = await pool.query<any>(`SELECT id FROM admins WHERE role = 'affiliate' AND status = 'active' LIMIT 1`);
+    if (!aff) return;
+    const r: any = await executeAdminAiTool("list_blocked_clients", {}, { adminId: Number(aff.id) });
+    expect(r).toMatchObject({ ok: false, error: "forbidden" });
   });
 });
