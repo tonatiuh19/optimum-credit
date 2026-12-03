@@ -65,6 +65,8 @@ import type {
   AdminClientNoteResponse,
   AdminClientPauseResponse,
   LeadSignalsResponse,
+  ClientBlockedCounts,
+  ClientBlockStatus,
 } from "@shared/api";
 
 interface AdminState {
@@ -212,6 +214,7 @@ interface AdminState {
   tradelineProductsSaving: boolean;
   loading: boolean;
   saving: boolean;
+  clientBlockedCounts: ClientBlockedCounts | null;
 }
 
 const initialState: AdminState = {
@@ -312,6 +315,7 @@ const initialState: AdminState = {
   tradelineProductsSaving: false,
   loading: false,
   saving: false,
+  clientBlockedCounts: null,
 };
 
 export const fetchAdminDashboard = createAsyncThunk(
@@ -337,6 +341,7 @@ export const fetchAdminClients = createAsyncThunk<
   if (args?.has_notes) params.has_notes = args.has_notes;
   if (args?.labels && args.labels.length > 0)
     params.labels = args.labels.join(",");
+  if (args?.blocked) params.blocked = args.blocked;
   if (args?.page) params.page = args.page;
   if (args?.limit) params.limit = args.limit;
   if (args?.sort_by) params.sort_by = args.sort_by;
@@ -568,6 +573,27 @@ export const reviewDocument = createAsyncThunk<
 >("admin/reviewDoc", async ({ id, decision, reason }) => {
   await api.post(`/admin/documents/${id}/review`, { decision, reason });
 });
+
+/** Counts for the Clients "Blocked" toggle. */
+export const fetchClientBlockedCounts = createAsyncThunk("admin/clientBlockedCounts", async () => {
+  const { data } = await api.get<ClientBlockedCounts>("/admin/clients/blocked-counts");
+  return data;
+});
+
+/** Mark one CRC block fixed (note required); refreshes the panel client + counts. */
+export const markClientCrcBlockFixed = createAsyncThunk(
+  "admin/markCrcBlockFixed",
+  async (args: { clientId: number; blockId: number; note: string }, { dispatch, rejectWithValue }) => {
+    try {
+      const { data } = await api.post(`/admin/clients/${args.clientId}/crc-blocks/${args.blockId}/fix`, { note: args.note });
+      void dispatch(fetchPanelClient(args.clientId));
+      void dispatch(fetchClientBlockedCounts());
+      return { clientId: args.clientId, block_status: data.block_status as ClientBlockStatus };
+    } catch (e: any) {
+      return rejectWithValue(formatAxiosError(e, "Could not mark fixed"));
+    }
+  },
+);
 
 export const fetchPanelClient = createAsyncThunk(
   "admin/panelClient",
@@ -1886,6 +1912,14 @@ const slice = createSlice({
     });
     b.addCase(fetchPanelClient.pending, (s) => {
       s.panelLoading = true;
+    });
+    b.addCase(fetchClientBlockedCounts.fulfilled, (s, a) => {
+      s.clientBlockedCounts = a.payload;
+    });
+    b.addCase(markClientCrcBlockFixed.fulfilled, (s, a) => {
+      // Update the row in the current Clients list right away.
+      const row = s.clients.find((c) => c.id === a.payload.clientId);
+      if (row) row.block_status = a.payload.block_status;
     });
     b.addCase(fetchPanelClient.fulfilled, (s, a) => {
       s.panelClient = a.payload;

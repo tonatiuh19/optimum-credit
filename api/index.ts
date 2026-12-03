@@ -40860,6 +40860,104 @@ async function notifyReportOverrideAlert(opts: {
   return sent;
 }
 
+// ── CRC blocked clients + 35-day stall (Dec 2, 2026) ─────────────────────────
+// Clients CRC cannot work (Simula's export) stayed "active" in OFG, so nobody saw they were stuck.
+// Badges come from client_crc_blocks (active = fixed_at IS NULL) and from the round schedule:
+// an active/onboarding client whose last progress round is 35+ days old is "stalled".
+
+export const CRC_BLOCK_REASONS = ["invalid_login", "monitoring_error", "billing_lapsed", "new_report", "missing_documents"] as const;
+export type CrcBlockReasonKey = (typeof CRC_BLOCK_REASONS)[number];
+export const CLIENT_STALLED_AFTER_DAYS = DEFAULT_ROUND_INTERVAL_DAYS;
+
+/** Badge data for many clients in two queries (no N+1). */
+export async function loadClientBlockStatus(clientIds: number[]): Promise<
+  Map<number, { crc_blocks: Array<{ id: number; reason: CrcBlockReasonKey; blocked_at: string; source: "import" | "manual"; note: string | null }>; stalled_days: number | null }>
+> {
+  const out = new Map<number, { crc_blocks: any[]; stalled_days: number | null }>();
+  const ids = [...new Set(clientIds.filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return out as any;
+  for (const id of ids) out.set(id, { crc_blocks: [], stalled_days: null });
+  const [blocks] = await pool.query<RowDataPacket[]>(
+    `SELECT id, client_id, reason, blocked_at, source, note FROM client_crc_blocks
+     WHERE fixed_at IS NULL AND client_id IN (?) ORDER BY blocked_at, id`,
+    [ids],
+  );
+  for (const b of blocks) {
+    out.get(Number(b.client_id))?.crc_blocks.push({
+      id: Number(b.id),
+      reason: String(b.reason),
+      blocked_at: b.blocked_at instanceof Date ? b.blocked_at.toISOString() : String(b.blocked_at),
+      source: String(b.source),
+      note: b.note ? String(b.note) : null,
+    });
+  }
+  const [stalled] = await pool.query<RowDataPacket[]>(
+    `SELECT c.id, DATEDIFF(NOW(), MAX(r.created_at)) AS days
+     FROM clients c JOIN client_round_reports r ON r.client_id = c.id
+     WHERE c.id IN (?) AND c.status IN ('active','onboarding')
+     GROUP BY c.id HAVING days >= ?`,
+    [ids, CLIENT_STALLED_AFTER_DAYS],
+  );
+  for (const r of stalled) {
+    const row = out.get(Number(r.id));
+    if (row) row.stalled_days = Number(r.days);
+  }
+  return out as any;
+}
+
+/** WHERE fragment for the Blocked tab: "any" (CRC block or stalled), "crc", "stalled" or one reason. */
+export function clientBlockedFilterSql(value: string): { sql: string; params: unknown[] } | null {
+  const active = (withReason?: boolean) =>
+    `EXISTS (SELECT 1 FROM client_crc_blocks cb WHERE cb.client_id = c.id AND cb.fixed_at IS NULL${withReason ? " AND cb.reason = ?" : ""})`;
+  const stalled = `(c.status IN ('active','onboarding') AND (SELECT MAX(rr.created_at) FROM client_round_reports rr WHERE rr.client_id = c.id) < NOW() - INTERVAL ${CLIENT_STALLED_AFTER_DAYS} DAY)`;
+  if (value === "any") return { sql: `(${active()} OR ${stalled})`, params: [] };
+  if (value === "crc") return { sql: active(), params: [] };
+  if (value === "stalled") return { sql: stalled, params: [] };
+  if ((CRC_BLOCK_REASONS as readonly string[]).includes(value)) return { sql: active(true), params: [value] };
+  return null;
+}
+
+/** Counts for the Blocked tab (total + per reason + stalled). */
+export async function loadClientBlockedCounts(): Promise<{ total: number; crc: number; stalled: number; reasons: Record<CrcBlockReasonKey, number> }> {
+  const [[t]] = await pool.query<RowDataPacket[]>(
+    `SELECT
+       (SELECT COUNT(*) FROM clients c WHERE ${clientBlockedFilterSql("any")!.sql}) AS total,
+       (SELECT COUNT(DISTINCT client_id) FROM client_crc_blocks WHERE fixed_at IS NULL) AS crc,
+       (SELECT COUNT(*) FROM clients c WHERE ${clientBlockedFilterSql("stalled")!.sql}) AS stalled`,
+  );
+  const [rows] = await pool.query<RowDataPacket[]>(`SELECT reason, COUNT(*) n FROM client_crc_blocks WHERE fixed_at IS NULL GROUP BY reason`);
+  const reasons = Object.fromEntries(CRC_BLOCK_REASONS.map((r) => [r, 0])) as Record<CrcBlockReasonKey, number>;
+  for (const r of rows) reasons[String(r.reason) as CrcBlockReasonKey] = Number(r.n);
+  return { total: Number(t.total), crc: Number(t.crc), stalled: Number(t.stalled), reasons };
+}
+
+/** Marks one active CRC block fixed (kept as history; a later import can re-block it). */
+export async function markClientCrcBlockFixed(opts: { clientId: number; blockId: number; adminId: number; note: string }): Promise<{ status: number; body: any }> {
+  const note = String(opts.note || "").trim().slice(0, 500);
+  if (note.length < 3) return { status: 400, body: { error: "A short note is required (what was fixed)", code: "note_required" } };
+  const [upd] = await pool.query<ResultSetHeader>(
+    `UPDATE client_crc_blocks SET fixed_at = NOW(), fixed_by_admin_id = ?, fixed_note = ?
+     WHERE id = ? AND client_id = ? AND fixed_at IS NULL`,
+    [opts.adminId, note, opts.blockId, opts.clientId],
+  );
+  if (!upd.affectedRows) return { status: 404, body: { error: "No open block with that id on this client (already fixed?)", code: "not_found" } };
+  const [[b]] = await pool.query<RowDataPacket[]>(`SELECT reason FROM client_crc_blocks WHERE id = ?`, [opts.blockId]);
+  await pool.query(
+    `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+     VALUES ('admin', ?, 'client.crc_block_fixed', 'client', ?, ?, 'success')`,
+    [opts.adminId, opts.clientId, JSON.stringify({ block_id: opts.blockId, reason: b?.reason ?? null, note })],
+  );
+  const status = (await loadClientBlockStatus([opts.clientId])).get(opts.clientId);
+  return { status: 200, body: { ok: true, block_status: status } };
+}
+
+/** Sets row.block_status on each row (idKey = the client id column). */
+export async function attachClientBlockStatus<T extends Record<string, any>>(rows: T[], idKey: keyof T = "id"): Promise<void> {
+  if (!rows.length) return;
+  const map = await loadClientBlockStatus(rows.map((r) => Number(r[idKey])));
+  for (const r of rows) (r as any).block_status = map.get(Number(r[idKey])) ?? { crc_blocks: [], stalled_days: null };
+}
+
 // ── Self-healing held reports (Nov 7, 2026) ──────────────────────────────────
 // A report held by the self-check re-checks itself when the engine changes (after every deploy, and when
 // someone opens it): if it now passes it is rebuilt through the normal publish and waits for approval —
@@ -64138,6 +64236,30 @@ function buildApp() {
   return { sql: "c.pipeline_stage = ?", params: [stage] };
 }
 
+  // ── Blocked in CRC / stalled (Dec 2, 2026) ─────────────────────────────
+  app.get("/api/admin/clients/blocked-counts", requireAdmin, denyAffiliateAccess, async (_req: AuthedRequest, res) => {
+    try {
+      res.json(await loadClientBlockedCounts());
+    } catch (e: any) {
+      console.error("[clients:blocked-counts]", e?.message ?? e);
+      res.status(500).json({ error: "Failed to load blocked counts" });
+    }
+  });
+  app.post("/api/admin/clients/:id/crc-blocks/:blockId/fix", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    try {
+      const out = await markClientCrcBlockFixed({
+        clientId: Number(req.params.id),
+        blockId: Number(req.params.blockId),
+        adminId: Number(req.auth!.id),
+        note: String(req.body?.note ?? ""),
+      });
+      res.status(out.status).json(out.body);
+    } catch (e: any) {
+      console.error("[clients:crc-block-fix]", e?.message ?? e);
+      res.status(500).json({ error: "Failed to mark fixed" });
+    }
+  });
+
   app.get(
     "/api/admin/clients",
     requireAdmin,
@@ -64217,6 +64339,15 @@ function buildApp() {
       if (joined_to) {
         where.push("DATE(c.created_at) <= ?");
         args.push(joined_to);
+      }
+      // Blocked tab (Dec 2, 2026): any CRC block / one reason / stalled 35+ days. Not for affiliates.
+      const blocked = String(req.query.blocked || "");
+      if (blocked && !scope) {
+        const blockedSql = clientBlockedFilterSql(blocked);
+        if (blockedSql) {
+          where.push(blockedSql.sql);
+          args.push(...blockedSql.params);
+        }
       }
       if (has_notes === "yes") {
         where.push("(c.admin_notes IS NOT NULL AND c.admin_notes != '')");
@@ -64329,6 +64460,8 @@ function buildApp() {
             r.admin_notes = decodeLiteralUnicodeEscapes(String(r.admin_notes));
           }
         }
+        // Internal CRC status: never shown to affiliate (partner) accounts.
+        if (!scope) await attachClientBlockStatus(rows as any[]);
       }
       res.json({
         clients: rows,
@@ -65116,6 +65249,7 @@ function buildApp() {
           r.summary_md = decodeLiteralUnicodeEscapes(String(r.summary_md));
         }
       }
+      if (!scope && clientOut && (clientOut as any).id) await attachClientBlockStatus([clientOut as any]);
       res.json({
         client: clientOut,
         documents: docs,
@@ -65625,6 +65759,7 @@ function buildApp() {
           [...args, pageLimit, pageOffset],
         );
         await attachLabelsToRows(caseRows, "client_id");
+        if (!scope) await attachClientBlockStatus(caseRows as any[], "client_id");
         for (const row of caseRows) {
           const maxR = clampMaxRounds(row.max_rounds);
           row.max_rounds = maxR;

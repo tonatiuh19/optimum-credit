@@ -7837,10 +7837,32 @@ paths:
         "500":
           description: Export failed
 
+  /admin/clients/blocked-counts:
+    get:
+      tags: [Admin]
+      summary: Counts for the Clients "Blocked" view (staff only, not affiliates)
+      description: "{ total (clients with an open CRC block or stalled 35+ days), crc, stalled, reasons: { invalid_login, monitoring_error, billing_lapsed, new_report, missing_documents } }"
+      security: [{ BearerAuth: [] }]
+      responses: { "200": { description: Counts } }
+  /admin/clients/{id}/crc-blocks/{blockId}/fix:
+    post:
+      tags: [Admin]
+      summary: Mark one CRC block fixed (note required, 3–500 chars; kept as history; audited client.crc_block_fixed)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: path, name: blockId, required: true, schema: { type: integer } }
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [note], properties: { note: { type: string } } } } }
+      responses:
+        "200": { description: "{ ok, block_status }" }
+        "400": { description: "note_required" }
+        "404": { description: "No open block with that id on this client" }
   /admin/clients:
     get:
       tags: [Admin]
       summary: List clients
+      description: "Each row includes block_status { crc_blocks[] (active client_crc_blocks: reason invalid_login | monitoring_error | billing_lapsed | new_report | missing_documents), stalled_days (active/onboarding, last round 35+ days ago, else null) }. Also on GET /admin/clients/{id} (client.block_status) and pipeline case cards. Never returned to affiliate accounts. Query blocked=any|crc|stalled|<reason> filters the list (ignored for affiliates; unknown values ignored)."
       security:
         - BearerAuth: []
       parameters:

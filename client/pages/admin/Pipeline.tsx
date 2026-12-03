@@ -51,6 +51,7 @@ import { ClientHoldBadge } from "@/components/admin/ClientHoldBadge";
 import { LeadTemperatureBadge } from "@/components/admin/LeadTemperatureBadge";
 import { LeadInsightChips } from "@/components/admin/lead-insights/LeadInsightChips";
 import { LabelChips } from "@/components/admin/LabelChips";
+import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import FieldHint from "@/components/admin/FieldHint";
 import {
   AlertDialog,
@@ -367,6 +368,7 @@ function KanbanCard({
 
         {/* Labels */}
         <LabelChips labels={client.labels} max={3} className="mb-2" />
+        <ClientBlockBadges status={client.block_status} className="mb-2" />
 
         {/* Footer row */}
         <div className="flex items-center justify-between text-[10px] text-muted-foreground">

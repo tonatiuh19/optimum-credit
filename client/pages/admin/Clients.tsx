@@ -59,6 +59,7 @@ import {
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   fetchAdminClients,
+  fetchClientBlockedCounts,
   exportAdminClientsCsv,
   createAdminClient,
   updateAdminClient,
@@ -71,6 +72,8 @@ import BulkImportWizard from "@/components/bulk-import/BulkImportWizard";
 import { downloadTextFile } from "@shared/bulkImport";
 import { LabelMultiSelect } from "@/components/admin/LabelMultiSelect";
 import { LabelChips } from "@/components/admin/LabelChips";
+import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
+import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
 import ClientReferrersEditor, {
   emptyReferrerSlots,
   linksToReferrerSlots,
@@ -743,8 +746,10 @@ export default function AdminClients() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { clients, clientsPagination, clientsLoading, clientsExporting } =
+  const { clients, clientsPagination, clientsLoading, clientsExporting, clientBlockedCounts } =
     useAppSelector((s) => s.admin);
+  /** Blocked view (CRC blocks / stalled); not shown to affiliates. */
+  const [blockedView, setBlockedView] = useState<ClientBlockedValue>(null);
   const { labels } = useAppSelector((s) => s.prospects);
   const { user } = useAppSelector((s) => s.adminAuth);
   const isAffiliate = user?.role === "affiliate";
@@ -829,6 +834,7 @@ export default function AdminClients() {
           has_notes:
             filters.has_notes === "all" ? undefined : filters.has_notes,
           labels: filters.labels.length > 0 ? filters.labels : undefined,
+          blocked: blockedView ?? undefined,
           page: targetPage,
           limit: 50,
           sort_by: sortBy,
@@ -836,8 +842,12 @@ export default function AdminClients() {
         }),
       );
     },
-    [dispatch, debouncedSearch, filters, sortBy, sortDir],
+    [dispatch, debouncedSearch, filters, sortBy, sortDir, blockedView],
   );
+
+  useEffect(() => {
+    if (!isAffiliate) dispatch(fetchClientBlockedCounts());
+  }, [dispatch, isAffiliate]);
 
   useEffect(() => {
     setPage(1);
@@ -907,15 +917,18 @@ export default function AdminClients() {
       sortable: true,
       sticky: true,
       render: (c) => (
-        <div className="flex items-center gap-1.5">
-          <Link
-            to={`/admin/clients/${c.id}`}
-            onClick={(e) => e.stopPropagation()}
-            className="font-medium hover:text-primary transition-colors"
-          >
-            {c.first_name} {c.last_name}
-          </Link>
-          <LangBadge lang={c.preferred_language} />
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <Link
+              to={`/admin/clients/${c.id}`}
+              onClick={(e) => e.stopPropagation()}
+              className="font-medium hover:text-primary transition-colors"
+            >
+              {c.first_name} {c.last_name}
+            </Link>
+            <LangBadge lang={c.preferred_language} />
+          </div>
+          <ClientBlockBadges status={c.block_status} />
         </div>
       ),
     },
@@ -1427,6 +1440,10 @@ export default function AdminClients() {
             </div>
           );
         })()}
+
+      {!isAffiliate && (
+        <ClientBlockedFilter value={blockedView} onChange={setBlockedView} counts={clientBlockedCounts} />
+      )}
 
       <div className="bg-card rounded-2xl border border-border px-6 py-4">
         <DataGrid

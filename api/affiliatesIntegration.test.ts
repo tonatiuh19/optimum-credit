@@ -466,6 +466,15 @@ describe("affiliates — HTTP integration", () => {
       expect(rows[0].pipeline_stage).toBe("prospect");
       expect(Number(rows[0].affiliate_id)).toBe(affiliateId);
       expect(rows[0].package_id).toBeNull();
+
+      // Internal CRC status is never sent to affiliates, even for a blocked client of theirs.
+      await pool.query(`INSERT INTO client_crc_blocks (client_id, reason) VALUES (?, 'billing_lapsed')`, [createdId]);
+      const list = await request(app).get("/api/admin/clients").set("Authorization", `Bearer ${affiliateToken}`);
+      const row = (list.body.clients || []).find((c: any) => Number(c.id) === createdId);
+      expect(row).toBeTruthy();
+      expect(row.block_status).toBeUndefined();
+      const detail = await request(app).get(`/api/admin/clients/${createdId}`).set("Authorization", `Bearer ${affiliateToken}`);
+      expect(detail.body.client?.block_status).toBeUndefined();
     },
     CASE_TIMEOUT,
   );

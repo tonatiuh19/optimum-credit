@@ -204,6 +204,12 @@ Surfaces: New Case schedule, Client panel Payment Schedule, Admin Payments split
 
 - **Message bubbles (Nov 22, 2026):** Thread bubbles use the reusable `MessageBubble` (`client/components/conversations/`) — iMessage-style in OFG tokens: outbound `primary` gradient, inbound `muted`, internal notes dashed `secondary`. Consecutive same-side/sender/channel messages within 5 min group (`client/lib/messageGrouping.ts`): header on the first, tail + time/status on the last, tightened inner corners. Only messages that arrive while the thread is open spring in (`useNewMessageIds`); opening a thread never animates its history. Reuse it for any new chat UI.
 
+## Clients blocked in CRC + stalled (Dec 2, 2026)
+
+- `ClientBlockBadges` (`client/components/admin/`): one destructive pill per active CRC block reason (icon + label, hover = what to do) and an accent "Stalled Nd" pill for active/onboarding clients whose last progress round is 35+ days old (clients with no round in OFG are not flagged). Shown under the name in Clients, on Pipeline case cards and in the client panel (size md). Renders nothing for a client with no issue.
+- **Blocked view:** `ClientBlockedFilter` above the Clients table: All clients | Blocked (destructive count); when on, chips with counts narrow to one reason or Stalled 35d+ (`blocked` query param). **Mark fixed:** `CrcBlockFixButton` next to each badge in the client panel opens a popover (Formik + Yup, note 3–500 chars required); the row keeps `fixed_at` / `fixed_note` as history. Hidden for affiliates.
+- Data: `client_crc_blocks` (one row per client + reason; active while `fixed_at` IS NULL; loaded from Simula's CRC export). `block_status` is attached in two queries per list and never sent to affiliate accounts.
+
 ## Affiliates
 
 - **Staff invite links:** On **Affiliates**, managers create shareable signup URLs (`/affiliate/join/:tokenOrSlug`) — evergreen or one-time. **Standard plan only** for now. URL path: random token, auto slug from admin name, or custom slug. Join auto-comps. Public join page uses a brand header (no nav), labeled form, and required Terms + SMS/Privacy consent (`LegalConsent`; API rejects without `agreed_terms` / `agreed_sms`). Rows support enable/disable (separate from Used up / Expired badges), **edit** (label + path; Auto remint warned), and **delete**. Public resolve does **not** expose the opaque token. Rate-limited to 5 joins/hour/IP. Requires `AFFILIATES_ENABLED=1`.

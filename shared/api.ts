@@ -596,7 +596,20 @@ export interface EducationalVideo {
 // ============================================================
 // ADMIN
 // ============================================================
+/** Why CRC cannot work a client (from Simula's CRC export or set by staff). */
+export type CrcBlockReason = "invalid_login" | "monitoring_error" | "billing_lapsed" | "new_report" | "missing_documents";
+
+/** Blocked / stalled status shown as badges on Clients, Pipeline and the client panel. */
+export interface ClientBlockStatus {
+  /** Active CRC blocks (not fixed yet), oldest first. */
+  crc_blocks: Array<{ id: number; reason: CrcBlockReason; blocked_at: string; source: "import" | "manual"; note: string | null }>;
+  /** Days since the last progress round when it is 35+ (null = not stalled). */
+  stalled_days: number | null;
+}
+
 export interface AdminClientListItem {
+  /** Blocked in CRC / stalled 35+ days (badges). */
+  block_status?: ClientBlockStatus;
   id: number;
   first_name: string;
   last_name: string;
@@ -798,6 +811,8 @@ export interface CreditRepairCase {
   is_payment_received?: boolean | number;
   // labels (source + analysis)
   labels?: Label[];
+  /** Blocked in CRC / stalled 35+ days (badges). */
+  block_status?: ClientBlockStatus;
 }
 
 // ============================================================
@@ -1477,11 +1492,21 @@ export type AdminClientsListQuery = {
   joined_to?: string;
   has_notes?: string;
   labels?: string[];
+  /** Blocked tab: "any" | "crc" | "stalled" | a CrcBlockReason. */
+  blocked?: string;
   page?: number;
   limit?: number;
   sort_by?: string;
   sort_dir?: "ASC" | "DESC";
 };
+
+/** GET /admin/clients/blocked-counts */
+export interface ClientBlockedCounts {
+  total: number;
+  crc: number;
+  stalled: number;
+  reasons: Record<CrcBlockReason, number>;
+}
 
 /** CRM address-book contact (independent of pipeline clients). */
 export interface AdminCrmContact {

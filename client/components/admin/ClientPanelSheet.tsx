@@ -1,3 +1,4 @@
+import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { explainHeldChecks } from "@shared/heldReport";
 import {
@@ -1526,6 +1527,9 @@ function OverviewTab({ client, payments }: { client: any; payments: any[] }) {
       {client?.id && <LeadCreditInsightsCard clientId={client.id} />}
       {client?.id && !isProspectLead(client) && (
         <ClientPreSaleAnalysisCard clientId={Number(client.id)} />
+      )}
+      {client?.id && !isAffiliate && (
+        <ClientBlockBadges status={client.block_status} size="md" fixForClientId={Number(client.id)} />
       )}
       <ClientLabelsEditor clientId={client.id} initialLabels={client.labels} />
       {!isAffiliate && client?.id && (

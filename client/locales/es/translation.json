@@ -4242,5 +4242,52 @@
     "resetDone": "Ajustes predeterminados restaurados",
     "autoCloseDays": "Cerrar solo después de (días hábiles)",
     "autoCloseHint": "Los pendientes que nadie marca con ✅ se cierran solos después de estos días hábiles, para que las revisiones en Slack sigan ligeras. 0 = nunca."
+  },
+  "clientBlock": {
+    "blockedInCrc": "Bloqueado en CRC",
+    "stalled": "Detenido {{days}} d",
+    "stalledHint": "Sin ronda nueva en {{days}} días (las rondas son cada 35 días)",
+    "reasons": {
+      "invalid_login": {
+        "label": "Login inválido",
+        "hint": "Pedir al cliente un acceso de monitoreo nuevo que funcione"
+      },
+      "monitoring_error": {
+        "label": "Error de monitoreo",
+        "hint": "El cliente debe reactivar o reinscribir el monitoreo"
+      },
+      "billing_lapsed": {
+        "label": "Pago de monitoreo vencido",
+        "hint": "El cliente debe actualizar la tarjeta en la cuenta de monitoreo"
+      },
+      "new_report": {
+        "label": "Necesita reporte nuevo",
+        "hint": "Sacar un reporte nuevo de los 3 burós"
+      },
+      "missing_documents": {
+        "label": "Faltan documentos",
+        "hint": "ID, tarjeta del Seguro Social o comprobante de domicilio"
+      }
+    },
+    "viewAria": "Vista de clientes",
+    "allClients": "Todos",
+    "blockedTab": "Bloqueados",
+    "everything": "Todos los bloqueados",
+    "stalledChip": "Detenidos 35d+",
+    "fix": {
+      "button": "Marcar resuelto",
+      "title": "Marcar \"{{reason}}\" como resuelto",
+      "placeholder": "¿Qué se hizo? p. ej. Recibimos el nuevo acceso de monitoreo y se actualizó en CRC",
+      "noteLabel": "Qué se resolvió",
+      "hint": "La próxima importación de CRC lo confirma, o lo vuelve a bloquear si CRC sigue mostrando el problema.",
+      "confirm": "Marcar resuelto",
+      "done": "{{reason}} marcado como resuelto",
+      "failed": "No se pudo marcar como resuelto",
+      "errors": {
+        "required": "Agrega una nota breve",
+        "min": "Agrega una nota breve",
+        "max": "Máximo 500 caracteres"
+      }
+    }
   }
 }

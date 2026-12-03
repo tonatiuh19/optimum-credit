@@ -4242,5 +4242,52 @@
     "resetDone": "Back to the default settings",
     "autoCloseDays": "Auto-close after (business days)",
     "autoCloseHint": "Items nobody marks ✅ are closed automatically after this many business days, so Slack checks stay light. 0 = never."
+  },
+  "clientBlock": {
+    "blockedInCrc": "Blocked in CRC",
+    "stalled": "Stalled {{days}}d",
+    "stalledHint": "No new progress round in {{days}} days (rounds run every 35 days)",
+    "reasons": {
+      "invalid_login": {
+        "label": "Invalid login",
+        "hint": "Get a new, working monitoring login from the client"
+      },
+      "monitoring_error": {
+        "label": "Monitoring error",
+        "hint": "Client must reactivate or re-enroll monitoring"
+      },
+      "billing_lapsed": {
+        "label": "Billing lapsed",
+        "hint": "Client must update the card on the monitoring account"
+      },
+      "new_report": {
+        "label": "Needs new report",
+        "hint": "Pull a fresh 3-bureau report"
+      },
+      "missing_documents": {
+        "label": "Missing documents",
+        "hint": "ID, Social Security card or proof of address"
+      }
+    },
+    "viewAria": "Client view",
+    "allClients": "All clients",
+    "blockedTab": "Blocked",
+    "everything": "All blocked",
+    "stalledChip": "Stalled 35d+",
+    "fix": {
+      "button": "Mark fixed",
+      "title": "Mark \"{{reason}}\" fixed",
+      "placeholder": "What was done? e.g. New monitoring login received and updated in CRC",
+      "noteLabel": "What was fixed",
+      "hint": "The next CRC import confirms it, or blocks it again if CRC still shows the issue.",
+      "confirm": "Mark fixed",
+      "done": "{{reason}} marked fixed",
+      "failed": "Could not mark fixed",
+      "errors": {
+        "required": "Add a short note",
+        "min": "Add a short note",
+        "max": "Keep it under 500 characters"
+      }
+    }
   }
 }
