@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ClientBlockedFilter } from "@/components/admin/ClientBlockedFilter";
 import { crcBlockFixSchema } from "@/components/admin/CrcBlockFixButton";
+import { crcBlockSetSchema } from "@/components/admin/CrcBlockSetButton";
 
 const counts = { total: 120, crc: 110, stalled: 64, reasons: { invalid_login: 22, monitoring_error: 41, billing_lapsed: 37, new_report: 3, missing_documents: 8 } };
 
@@ -32,5 +33,14 @@ describe("crcBlockFixSchema", () => {
     await expect(crcBlockFixSchema.isValid({ note: "ok" })).resolves.toBe(false);
     await expect(crcBlockFixSchema.isValid({ note: "Login updated" })).resolves.toBe(true);
     await expect(crcBlockFixSchema.isValid({ note: "x".repeat(501) })).resolves.toBe(false);
+  });
+});
+
+describe("crcBlockSetSchema", () => {
+  it("requires a valid reason; note optional up to 500", async () => {
+    await expect(crcBlockSetSchema.isValid({ reason: "", note: "" })).resolves.toBe(false);
+    await expect(crcBlockSetSchema.isValid({ reason: "bogus", note: "" })).resolves.toBe(false);
+    await expect(crcBlockSetSchema.isValid({ reason: "billing_lapsed", note: "" })).resolves.toBe(true);
+    await expect(crcBlockSetSchema.isValid({ reason: "billing_lapsed", note: "x".repeat(501) })).resolves.toBe(false);
   });
 });

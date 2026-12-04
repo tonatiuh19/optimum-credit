@@ -52,6 +52,8 @@ export interface AdminUser {
    * False until SOCIAL_DM_INBOX_ENABLED + Meta credentials are set.
    */
   social_dm_enabled?: boolean;
+  /** Release manager (Cesar / Alex / Lecca): self-check override, CRC round import. */
+  is_release_manager?: boolean;
   /** Scaffold status for Social DM UI (locked / coming soon vs live). */
   social_dm_mode?: "disabled" | "needs_credentials" | "ready" | "live";
   /**
@@ -1501,6 +1503,44 @@ export type AdminClientsListQuery = {
 };
 
 /** GET /admin/clients/blocked-counts */
+/** POST /admin/clients/:id/round-completed (preview or apply). */
+export interface RoundCompletedResult {
+  ok: true;
+  applied: boolean;
+  preview: {
+    client_id: number;
+    name: string;
+    round: number;
+    completed_on: string;
+    from_stage: string;
+    to_stage: string;
+    schedule_before: Record<string, string | null>;
+    schedule_after: Record<string, string>;
+    note?: string;
+  };
+}
+
+/** POST /admin/clients/round-import (preview or apply). */
+export interface RoundImportRow {
+  line: number;
+  input: { email: string; phone: string; round: string; start_date: string };
+  status: "change" | "same" | "unmatched" | "invalid" | "skipped";
+  reason?: string;
+  client_id?: number;
+  name?: string;
+  from_stage?: string;
+  to_stage?: string;
+  start_date?: string | null;
+}
+export interface RoundImportResult {
+  ok: true;
+  applied: boolean;
+  summary: { total: number; change: number; same: number; unmatched: number; invalid: number; skipped: number; applied: number; failed: number };
+  interval_days: number;
+  rows: RoundImportRow[];
+  failures: Array<{ line: number; error: string }>;
+}
+
 export interface ClientBlockedCounts {
   total: number;
   crc: number;

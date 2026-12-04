@@ -1,3 +1,6 @@
+import { RoundCompletedButton } from "@/components/admin/RoundCompletedButton";
+import { CrcBlockSetButton } from "@/components/admin/CrcBlockSetButton";
+import type { CrcBlockReason } from "@shared/api";
 import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { explainHeldChecks } from "@shared/heldReport";
@@ -1529,7 +1532,13 @@ function OverviewTab({ client, payments }: { client: any; payments: any[] }) {
         <ClientPreSaleAnalysisCard clientId={Number(client.id)} />
       )}
       {client?.id && !isAffiliate && (
-        <ClientBlockBadges status={client.block_status} size="md" fixForClientId={Number(client.id)} />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ClientBlockBadges status={client.block_status} size="md" fixForClientId={Number(client.id)} />
+          <CrcBlockSetButton
+            clientId={Number(client.id)}
+            openReasons={(client.block_status?.crc_blocks ?? []).map((b: { reason: CrcBlockReason }) => b.reason)}
+          />
+        </div>
       )}
       <ClientLabelsEditor clientId={client.id} initialLabels={client.labels} />
       {!isAffiliate && client?.id && (
@@ -1785,7 +1794,7 @@ function OverviewTab({ client, payments }: { client: any; payments: any[] }) {
 
 // ─── Round calendar (case schedule) ───────────────────────────────────────────
 
-function RoundCalendarPanel({ caseId }: { caseId: number }) {
+function RoundCalendarPanel({ caseId, clientId, currentStage }: { caseId: number; clientId?: number; currentStage?: string | null }) {
   const dispatch = useAppDispatch();
   const { toast } = useToast();
   const { t } = useTranslation();
@@ -1796,6 +1805,8 @@ function RoundCalendarPanel({ caseId }: { caseId: number }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
+  /** Bumped after "Round completed" so the dates reload. */
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -1824,7 +1835,7 @@ function RoundCalendarPanel({ caseId }: { caseId: number }) {
     return () => {
       cancelled = true;
     };
-  }, [caseId, dispatch]);
+  }, [caseId, dispatch, reloadKey]);
 
   const handleSave = async (alsoSend: boolean) => {
     setSaving(true);
@@ -1885,6 +1896,11 @@ function RoundCalendarPanel({ caseId }: { caseId: number }) {
 
   return (
     <div className="space-y-3">
+      {clientId ? (
+        <div className="flex justify-end">
+          <RoundCompletedButton clientId={clientId} currentStage={currentStage} onApplied={() => setReloadKey((n) => n + 1)} />
+        </div>
+      ) : null}
       <RoundCalendarScheduleFields
         value={draft}
         onChange={setDraft}
@@ -2164,6 +2180,7 @@ export function ClientPanelSheet({
   onConvertProspect,
 }: ClientPanelSheetProps) {
   const dispatch = useAppDispatch();
+  const panelIsAffiliate = useAppSelector((s) => s.adminAuth.user?.role === "affiliate");
   const { t } = useTranslation();
   const {
     panelClient: pd,
@@ -2928,7 +2945,11 @@ export function ClientPanelSheet({
                 {panelTab === "schedule" &&
                   (resolvedCaseId ? (
                     <div className="space-y-6">
-                      <RoundCalendarPanel caseId={resolvedCaseId} />
+                      <RoundCalendarPanel
+                        caseId={resolvedCaseId}
+                        clientId={!panelIsAffiliate && pd?.client?.id ? Number(pd.client.id) : undefined}
+                        currentStage={pd?.client?.pipeline_stage}
+                      />
                       {!isProspect && (
                         <PaymentScheduleTab caseId={resolvedCaseId} />
                       )}

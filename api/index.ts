@@ -3295,6 +3295,8 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "send_social_reply",
   "set_client_block",
   "mark_client_block_fixed",
+  "import_client_rounds",
+  "set_round_completed",
 ]);
 
 /** Writes that reach someone outside OFG (SMS / WhatsApp / email). MCP clients
@@ -3329,7 +3331,23 @@ export type AdminAiToolAnnotations = {
 /** MCP tool annotations. Internal writes stay readOnlyHint so Claude does not
  *  gate their dry-runs (confirm=true + CONFIRM is enforced server-side); sends
  *  are destructive + open-world so the client asks the user before running. */
+/** Writes that overwrite data with no undo: MCP clients must ask the user before running them. */
+export const ADMIN_AI_DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set(["import_client_rounds", "set_round_completed"]);
+
+/** Same warning the CRM shows in its destructive confirmation, returned with every preview. */
+export const ADMIN_AI_DESTRUCTIVE_WARNING =
+  "DESTRUCTIVE CHANGE: applying overwrites the current round stage and round dates for the clients listed; the current dates are lost and there is no undo. Show this warning and the preview to the user and get their explicit approval before confirming.";
+
 export function adminAiToolAnnotations(toolName: string): AdminAiToolAnnotations {
+  if (ADMIN_AI_DESTRUCTIVE_TOOLS.has(toolName)) {
+    return {
+      title: `${toolName} (destructive — asks before applying)`,
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    };
+  }
   if (ADMIN_AI_SEND_TOOLS.has(toolName)) {
     return {
       title: `${toolName} (asks before sending)`,
@@ -5738,6 +5756,37 @@ export const ADMIN_AI_TOOLS: Array<{
         confirm_phrase: { type: "string" },
       },
       required: [],
+    },
+  },
+  {
+    name: "set_round_completed",
+    description:
+      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Record that a client finished a round on a date (e.g. Simula finished Round 3 on 12/03): that round\'s date = completed_on, each following round ends 30 days after the previous one (Round 4 → 01/02…), earlier rounds keep their dates, and the board moves to the next round. Pass client_id, or client_ids for several clients finished the same day. Silent: no client, referrer or calendar messages. ALWAYS preview first (confirm=false), then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        client_id: { type: "integer" },
+        client_ids: { type: "array", items: { type: "integer" }, description: "Several clients that finished the same round the same day (max 100)" },
+        round: { type: "integer", description: "Round that was completed (1–5)" },
+        completed_on: { type: "string", description: "MM/DD/YYYY or YYYY-MM-DD" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["round", "completed_on"],
+    },
+  },
+  {
+    name: "import_client_rounds",
+    description:
+      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Fix client rounds + round schedules from CRC in bulk. csv = CSV text with a header row: email, phone, round, start_date (MM/DD/YYYY; schedule = start + 30 days per round). Matches by email, then phone. Silent: no client, referrer or calendar messages. Cancelled clients are skipped. ALWAYS preview first (confirm=false shows matched / changes / unmatched rows), then confirm=true + confirm_phrase="CONFIRM" to apply. Release managers only.',
+    input_schema: {
+      type: "object",
+      properties: {
+        csv: { type: "string", description: "CSV text including the header row" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["csv"],
     },
   },
   {
@@ -19617,6 +19666,45 @@ async function executeAdminAiTool(
           ? await assignClientConversationsCore(clientId, ctx.adminId, assignee)
           : await setClientConversationStatusCore(clientId, ctx.adminId, String(args.status)),
       );
+    }
+
+    if (name === "set_round_completed") {
+      if (scope) return { ok: false, error: "forbidden", message: "Not available to affiliate accounts" };
+      const list = [...new Set([...(Array.isArray(args.client_ids) ? args.client_ids : []), args.client_id].map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      if (!list.length) return { ok: false, error: "invalid_args", message: "client_id or client_ids is required" };
+      if (list.length > 100) return { ok: false, error: "invalid_args", message: "At most 100 clients per call" };
+      const apply = adminAiWriteConfirmed(args).ok;
+      const results = [];
+      for (const id of list) {
+        const r = await setRoundCompleted({ clientId: id, round: Number(args.round), completedOn: String(args.completed_on || ""), adminId: ctx.adminId, apply, via: "mcp" });
+        results.push("code" in r ? { client_id: id, ok: false, error: r.code, message: r.error } : { client_id: id, ok: true, ...r.preview });
+      }
+      const done = results.filter((r) => r.ok).length;
+      return apply
+        ? { ok: true, data: { applied: true, updated: done, failed: results.length - done, results } }
+        : {
+            ok: true,
+            dry_run: true,
+            preview: { warning: ADMIN_AI_DESTRUCTIVE_WARNING, will_update: done, problems: results.length - done, results },
+            message: `${ADMIN_AI_DESTRUCTIVE_WARNING} Preview only — re-call with confirm=true and confirm_phrase="CONFIRM" to apply.`,
+          };
+    }
+
+    if (name === "import_client_rounds") {
+      if (scope) return { ok: false, error: "forbidden", message: "Not available to affiliate accounts" };
+      if (!reportReleaseManagerIds().includes(ctx.adminId)) return { ok: false, error: "forbidden", message: "Only release managers can import rounds" };
+      const apply = adminAiWriteConfirmed(args).ok;
+      const out = await runRoundImport(String(args.csv || ""), { apply, adminId: ctx.adminId });
+      if (!out.ok) return { ok: false, error: "invalid_args", message: out.error };
+      const brief = out.rows.filter((r) => r.status !== "same").slice(0, 300).map((r) => ({ line: r.line, status: r.status, client_id: r.client_id, name: r.name, from: r.from_stage, to: r.to_stage, start_date: r.start_date, reason: r.reason }));
+      return apply
+        ? { ok: true, data: { applied: true, summary: out.summary, failures: out.failures, rows: brief } }
+        : {
+            ok: true,
+            dry_run: true,
+            preview: { warning: ADMIN_AI_DESTRUCTIVE_WARNING, summary: out.summary, interval_days: out.interval_days, rows: brief },
+            message: `${ADMIN_AI_DESTRUCTIVE_WARNING} Preview only — re-call with confirm=true and confirm_phrase="CONFIRM" to apply.`,
+          };
     }
 
     if (name === "list_blocked_clients" || name === "set_client_block" || name === "mark_client_block_fixed") {
@@ -40914,6 +41002,272 @@ async function notifyReportOverrideAlert(opts: {
   return sent;
 }
 
+// ── CRC round import (Dec 3, 2026) ───────────────────────────────────────────
+// 137 clients showed a different round in OFG than in CRC (most stuck at Round 5 since the
+// GoHighLevel move). Staff upload a CSV (email, phone, round, start_date) → preview → apply.
+// Corrections are SILENT: no client/referrer message, no calendar email; stage history + audit only.
+
+export const ROUND_IMPORT_INTERVAL_DAYS = 30;
+const ROUND_IMPORT_MAX_ROWS = 2000;
+
+/** RFC 4180-ish: quoted fields, "" escapes, commas/newlines inside quotes, BOM, CRLF. */
+export function parseCsvText(text: string): string[][] {
+  const out: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let q = false;
+  const s = String(text || "").replace(/^﻿/, "");
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (q) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else q = false;
+      } else field += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && s[i + 1] === "\n") i++;
+      row.push(field);
+      if (row.some((f) => f.trim() !== "")) out.push(row);
+      row = [];
+      field = "";
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((f) => f.trim() !== "")) out.push(row);
+  return out;
+}
+
+/** MM/DD/YYYY or YYYY-MM-DD → YYYY-MM-DD (null when invalid). */
+export function parseImportDate(v: string): string | null {
+  const t = String(v || "").trim();
+  let y = 0;
+  let m = 0;
+  let d = 0;
+  let mm = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  if (mm) [m, d, y] = [Number(mm[1]), Number(mm[2]), Number(mm[3])];
+  else if ((mm = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t))) [y, m, d] = [Number(mm[1]), Number(mm[2]), Number(mm[3])];
+  else return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d || y < 2015 || y > 2100) return null;
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Round dates: start + interval × round (expected completion), rounds 1–5. */
+export function roundImportSchedule(startYmd: string, intervalDays = ROUND_IMPORT_INTERVAL_DAYS) {
+  const [y, m, d] = startYmd.split("-").map(Number);
+  const out: Record<string, string> = {};
+  for (let i = 1; i <= 5; i++) out[`round_${i}_date`] = new Date(Date.UTC(y, m - 1, d + intervalDays * i)).toISOString().slice(0, 10);
+  return out as { round_1_date: string; round_2_date: string; round_3_date: string; round_4_date: string; round_5_date: string };
+}
+
+export type RoundImportRow = {
+  line: number;
+  input: { email: string; phone: string; round: string; start_date: string };
+  status: "change" | "same" | "unmatched" | "invalid" | "skipped";
+  reason?: string;
+  client_id?: number;
+  name?: string;
+  from_stage?: string;
+  to_stage?: string;
+  start_date?: string | null;
+  schedule?: ReturnType<typeof roundImportSchedule> | null;
+};
+
+/** Preview (and optionally apply) a CSV of email, phone, round, start_date. */
+export async function runRoundImport(csv: string, opts: { apply: boolean; adminId: number }) {
+  const table = parseCsvText(csv);
+  if (!table.length) return { ok: false as const, error: "The file is empty" };
+  const header = table[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
+  const col = (names: string[]) => header.findIndex((h) => names.includes(h));
+  const ci = { email: col(["email", "correo"]), phone: col(["phone", "mobile", "telefono", "teléfono"]), round: col(["round", "ronda"]), start: col(["start_date", "crc_start", "fecha_inicio", "start"]) };
+  if (ci.round < 0 || (ci.email < 0 && ci.phone < 0)) {
+    return { ok: false as const, error: "Columns needed: round, and email and/or phone (start_date optional)" };
+  }
+  const body = table.slice(1);
+  if (body.length > ROUND_IMPORT_MAX_ROWS) return { ok: false as const, error: `Too many rows (max ${ROUND_IMPORT_MAX_ROWS})` };
+
+  const [clients] = await pool.query<RowDataPacket[]>(
+    `SELECT c.id, c.first_name, c.last_name, LOWER(TRIM(c.email)) email, c.phone, c.status, c.pipeline_stage,
+            (SELECT COALESCE(MAX(r.round_number), 0) FROM client_round_reports r WHERE r.client_id = c.id) AS highest_report
+     FROM clients c`,
+  );
+  const byEmail = new Map<string, RowDataPacket>();
+  const byPhone = new Map<string, RowDataPacket[]>();
+  for (const c of clients) {
+    if (c.email) byEmail.set(String(c.email), c);
+    const p = String(c.phone || "").replace(/\D/g, "").slice(-10);
+    if (p.length === 10) byPhone.set(p, [...(byPhone.get(p) || []), c]);
+  }
+  const seen = new Set<number>();
+  const rows: RoundImportRow[] = body.map((r, i) => {
+    const input = {
+      email: ci.email >= 0 ? String(r[ci.email] || "").trim() : "",
+      phone: ci.phone >= 0 ? String(r[ci.phone] || "").trim() : "",
+      round: String(r[ci.round] || "").trim(),
+      start_date: ci.start >= 0 ? String(r[ci.start] || "").trim() : "",
+    };
+    const row: RoundImportRow = { line: i + 2, input, status: "invalid" };
+    const roundNum = Number(input.round.replace(/^r(ound)?\s*/i, ""));
+    if (!Number.isInteger(roundNum) || roundNum < 1 || roundNum > 24) return { ...row, reason: "Round must be a number 1–24" };
+    const start = input.start_date ? parseImportDate(input.start_date) : null;
+    if (input.start_date && !start) return { ...row, reason: "start_date must be MM/DD/YYYY or YYYY-MM-DD" };
+    const phone10 = input.phone.replace(/\D/g, "").slice(-10);
+    const byP = phone10.length === 10 ? byPhone.get(phone10) || [] : [];
+    const c = (input.email && byEmail.get(input.email.toLowerCase())) || (byP.length === 1 ? byP[0] : undefined);
+    if (!c) return { ...row, status: "unmatched", reason: byP.length > 1 ? "Phone matches several clients — add the email" : "No OFG client with that email/phone" };
+    const base = { ...row, client_id: Number(c.id), name: `${c.first_name || ""} ${c.last_name || ""}`.trim(), from_stage: String(c.pipeline_stage || "") };
+    if (seen.has(Number(c.id))) return { ...base, status: "skipped", reason: "Same client listed twice — first row used" };
+    seen.add(Number(c.id));
+    if (String(c.status) === "cancelled") return { ...base, status: "skipped", reason: "Client is cancelled in OFG — not reopened" };
+    const toStage = `round_${Math.min(5, roundNum)}`;
+    const schedule = start ? roundImportSchedule(start) : null;
+    // OFG numbers the next report from the highest published one: moving the board below it would
+    // make the board and the reports disagree. Fix the reports first (reset), then re-import.
+    if (Number(c.highest_report || 0) > roundNum) {
+      return { ...base, to_stage: toStage, status: "skipped", reason: `OFG already has a Round ${c.highest_report} report — reset those reports first` };
+    }
+    const changes = base.from_stage !== toStage || !!schedule;
+    return {
+      ...base,
+      to_stage: toStage,
+      start_date: start,
+      schedule,
+      status: changes ? "change" : "same",
+      ...(roundNum > 5 ? { reason: `Round ${roundNum}: shown as Round 5 (the board's last round stage)` } : {}),
+    };
+  });
+
+  let applied = 0;
+  const failures: Array<{ line: number; error: string }> = [];
+  if (opts.apply) {
+    for (const r of rows.filter((x) => x.status === "change")) {
+      try {
+        const res = await advanceCasePipeline(pool, {
+          clientId: r.client_id!,
+          stage: r.to_stage!,
+          adminId: opts.adminId,
+          notes: "CRC round import (silent correction)",
+        });
+        if (r.schedule && res.caseId) await upsertCaseRoundSchedule(res.caseId, r.schedule, ROUND_IMPORT_INTERVAL_DAYS);
+        applied++;
+      } catch (e: any) {
+        failures.push({ line: r.line, error: String(e?.message || e).slice(0, 200) });
+      }
+    }
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'clients.round_import', 'client', 0, ?, ?)`,
+      [
+        opts.adminId,
+        JSON.stringify({ applied, failures: failures.length, rows: rows.filter((x) => x.status === "change").map((x) => ({ client_id: x.client_id, from: x.from_stage, to: x.to_stage, start: x.start_date })) }),
+        failures.length ? "warning" : "success",
+      ],
+    );
+  }
+  const count = (st: RoundImportRow["status"]) => rows.filter((x) => x.status === st).length;
+  return {
+    ok: true as const,
+    applied: opts.apply,
+    summary: { total: rows.length, change: count("change"), same: count("same"), unmatched: count("unmatched"), invalid: count("invalid"), skipped: count("skipped"), applied, failed: failures.length },
+    interval_days: ROUND_IMPORT_INTERVAL_DAYS,
+    rows,
+    failures,
+  };
+}
+
+// ── Round completed (Dec 3, 2026) ────────────────────────────────────────────
+// "Simula finished Round N on date X": Round N's date = X, the following rounds end every 30 days
+// after it, earlier rounds keep their dates (or are back-filled 30 days apart when missing), and the
+// board moves to Round N+1. Silent like the round import: no client/referrer/calendar messages.
+
+const ymdPlusDays = (ymd: string, days: number) => {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+};
+
+export type RoundCompletedPreview = {
+  client_id: number;
+  name: string;
+  round: number;
+  completed_on: string;
+  from_stage: string;
+  to_stage: string;
+  schedule_before: Record<string, string | null>;
+  schedule_after: Record<string, string>;
+  note?: string;
+};
+
+export async function setRoundCompleted(opts: {
+  clientId: number;
+  round: number;
+  completedOn: string;
+  adminId: number;
+  apply: boolean;
+  via: "panel" | "mcp";
+}): Promise<{ ok: true; applied: boolean; preview: RoundCompletedPreview } | { ok: false; status: number; error: string; code: string }> {
+  const round = Number(opts.round);
+  if (!Number.isInteger(round) || round < 1 || round > 5) return { ok: false, status: 400, error: "round must be 1–5", code: "invalid_round" };
+  const completedOn = parseImportDate(opts.completedOn);
+  if (!completedOn) return { ok: false, status: 400, error: "completed_on must be MM/DD/YYYY or YYYY-MM-DD", code: "invalid_date" };
+  const [[c]] = await pool.query<RowDataPacket[]>(
+    `SELECT id, first_name, last_name, status, pipeline_stage FROM clients WHERE id = ? LIMIT 1`,
+    [opts.clientId],
+  );
+  if (!c) return { ok: false, status: 404, error: "Client not found", code: "not_found" };
+  if (String(c.status) === "cancelled") return { ok: false, status: 409, error: "Client is cancelled", code: "cancelled" };
+  const caseId = await resolveActiveCaseId(pool, opts.clientId);
+  if (!caseId) return { ok: false, status: 409, error: "Client has no active case", code: "no_case" };
+  const highestReport = await highestPublishedRoundForClient(pool, opts.clientId);
+  if (highestReport > round) {
+    return { ok: false, status: 409, error: `OFG already has a Round ${highestReport} report — reset those reports first`, code: "reports_ahead" };
+  }
+  const [[sch]] = await pool.query<RowDataPacket[]>(
+    `SELECT round_1_date, round_2_date, round_3_date, round_4_date, round_5_date FROM case_round_schedules WHERE case_id = ? LIMIT 1`,
+    [caseId],
+  );
+  const before: Record<string, string | null> = {};
+  const after = {} as Record<"round_1_date" | "round_2_date" | "round_3_date" | "round_4_date" | "round_5_date", string>;
+  for (let k = 1; k <= 5; k++) {
+    const key = `round_${k}_date` as keyof typeof after;
+    before[key] = sch?.[key] ? mysqlDateToYmd(sch[key]) : null;
+    after[key] =
+      k === round
+        ? completedOn
+        : k > round
+          ? ymdPlusDays(completedOn, ROUND_IMPORT_INTERVAL_DAYS * (k - round))
+          : before[key] ?? ymdPlusDays(completedOn, -ROUND_IMPORT_INTERVAL_DAYS * (round - k));
+  }
+  const toStage = round < 5 ? `round_${round + 1}` : "round_5";
+  const preview: RoundCompletedPreview = {
+    client_id: Number(c.id),
+    name: `${c.first_name || ""} ${c.last_name || ""}`.trim(),
+    round,
+    completed_on: completedOn,
+    from_stage: String(c.pipeline_stage || ""),
+    to_stage: toStage,
+    schedule_before: before,
+    schedule_after: after,
+    ...(round === 5 ? { note: "Round 5 is the last round stage: the stage stays Round 5" } : {}),
+  };
+  if (!opts.apply) return { ok: true, applied: false, preview };
+  if (preview.from_stage !== toStage) {
+    await advanceCasePipeline(pool, { clientId: opts.clientId, caseId, stage: toStage, adminId: opts.adminId, notes: `Round ${round} completed ${completedOn} (silent)` });
+  }
+  await upsertCaseRoundSchedule(caseId, after, ROUND_IMPORT_INTERVAL_DAYS);
+  await pool.query(
+    `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+     VALUES ('admin', ?, 'client.round_completed', 'client', ?, ?, 'success')`,
+    [opts.adminId, opts.clientId, JSON.stringify({ round, completed_on: completedOn, from: preview.from_stage, to: toStage, schedule: after, via: opts.via })],
+  );
+  return { ok: true, applied: true, preview };
+}
+
 // ── CRC blocked clients + 35-day stall (Dec 2, 2026) ─────────────────────────
 // Clients CRC cannot work (Simula's export) stayed "active" in OFG, so nobody saw they were stuck.
 // Badges come from client_crc_blocks (active = fixed_at IS NULL) and from the round schedule:
@@ -41005,6 +41359,23 @@ export async function markClientCrcBlockFixed(opts: { clientId: number; blockId:
   return { status: 200, body: { ok: true, block_status: status } };
 }
 
+/** Block a client in CRC for one reason (reopens a fixed one). Shared by the client panel and the MCP. */
+export async function setClientCrcBlock(opts: { clientId: number; reason: CrcBlockReasonKey; note: string | null; adminId: number; via: "panel" | "mcp" }) {
+  await pool.query(
+    `INSERT INTO client_crc_blocks (client_id, reason, source, source_ref, note, blocked_at, created_by_admin_id)
+     VALUES (?, ?, 'manual', ?, ?, NOW(), ?)
+     ON DUPLICATE KEY UPDATE fixed_at = NULL, fixed_by_admin_id = NULL, fixed_note = NULL, source = 'manual',
+       source_ref = VALUES(source_ref), note = VALUES(note), blocked_at = NOW(), created_by_admin_id = VALUES(created_by_admin_id)`,
+    [opts.clientId, opts.reason, opts.via, opts.note, opts.adminId],
+  );
+  await pool.query(
+    `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+     VALUES ('admin', ?, 'client.crc_block_set', 'client', ?, ?, 'success')`,
+    [opts.adminId, opts.clientId, JSON.stringify({ reason: opts.reason, note: opts.note, via: opts.via })],
+  );
+  return { block_status: (await loadClientBlockStatus([opts.clientId])).get(opts.clientId) };
+}
+
 /** MCP: list_blocked_clients / set_client_block / mark_client_block_fixed. */
 async function mcpClientBlockTool(name: string, args: Record<string, unknown>, adminId: number): Promise<AdminAiToolResult> {
   const reasonArg = String(args.reason || "");
@@ -41071,19 +41442,8 @@ async function mcpClientBlockTool(name: string, args: Record<string, unknown>, a
     if (open) return { ok: true, data: { ...preview, unchanged: true, message: "Already blocked for this reason" } };
     const gate = adminAiWriteConfirmed(args);
     if (!gate.ok) return { ok: true, dry_run: true, preview, message: (gate as { message?: string }).message };
-    await pool.query(
-      `INSERT INTO client_crc_blocks (client_id, reason, source, source_ref, note, blocked_at, created_by_admin_id)
-       VALUES (?, ?, 'manual', 'mcp', ?, NOW(), ?)
-       ON DUPLICATE KEY UPDATE fixed_at = NULL, fixed_by_admin_id = NULL, fixed_note = NULL, source = 'manual',
-         source_ref = 'mcp', note = VALUES(note), blocked_at = NOW(), created_by_admin_id = VALUES(created_by_admin_id)`,
-      [clientId, reasonArg, note, adminId],
-    );
-    await pool.query(
-      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
-       VALUES ('admin', ?, 'client.crc_block_set', 'client', ?, ?, 'success')`,
-      [adminId, clientId, JSON.stringify({ reason: reasonArg, note, via: "mcp" })],
-    );
-    return { ok: true, data: { ...preview, blocked: true, block_status: (await loadClientBlockStatus([clientId])).get(clientId) } };
+    const out = await setClientCrcBlock({ clientId, reason: reasonArg as CrcBlockReasonKey, note, adminId, via: "mcp" });
+    return { ok: true, data: { ...preview, blocked: true, block_status: out.block_status } };
   }
   // mark_client_block_fixed
   let blockId = Number(args.block_id) || 0;
@@ -57658,10 +58018,14 @@ function buildApp() {
     });
   const defaultJson = jsonWithRaw();
   const transcriptJson = jsonWithRaw("5mb");
+  // CRC round import carries the CSV as JSON text (up to ROUND_IMPORT_MAX_ROWS rows ≈ 150 KB > the 100 KB default).
+  const roundImportJson = jsonWithRaw("2mb");
   app.use((req, res, next) =>
     req.path === "/api/webhooks/twilio/call-transcript"
       ? transcriptJson(req, res, next)
-      : defaultJson(req, res, next),
+      : req.path === "/api/admin/clients/round-import"
+        ? roundImportJson(req, res, next)
+        : defaultJson(req, res, next),
   );
   app.use(express.urlencoded({ extended: true }));
   // Store every phone a person types as +1XXXXXXXXXX (US). Twilio webhooks,
@@ -58082,6 +58446,7 @@ function buildApp() {
         social_dm_enabled: socialDmFeatureStatus().mode === "live",
         social_dm_mode: socialDmFeatureStatus().mode,
         whatsapp_enabled: await adminMayUseWhatsapp(adminId),
+        is_release_manager: reportReleaseManagerIds().includes(Number(adminId)),
       },
     });
   });
@@ -64393,6 +64758,41 @@ function buildApp() {
   return { sql: "c.pipeline_stage = ?", params: [stage] };
 }
 
+  // ── Round completed (panel): preview unless apply=true ──
+  app.post("/api/admin/clients/:id/round-completed", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    try {
+      const out = await setRoundCompleted({
+        clientId: Number(req.params.id),
+        round: Number(req.body?.round),
+        completedOn: String(req.body?.completed_on ?? ""),
+        adminId: Number(req.auth!.id),
+        apply: req.body?.apply === true,
+        via: "panel",
+      });
+      if ("code" in out) return res.status(out.status).json({ error: out.error, code: out.code });
+      res.json(out);
+    } catch (e: any) {
+      console.error("[clients:round-completed]", e?.message ?? e);
+      res.status(500).json({ error: "Failed to update the round" });
+    }
+  });
+
+  // ── CRC round import (Dec 3, 2026): release managers; preview unless apply=true ──
+  app.post("/api/admin/clients/round-import", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const adminId = Number(req.auth!.id);
+    if (!reportReleaseManagerIds().includes(adminId)) {
+      return res.status(403).json({ error: "Only release managers can import rounds" });
+    }
+    try {
+      const out = await runRoundImport(String(req.body?.csv ?? ""), { apply: req.body?.apply === true, adminId });
+      if (!out.ok) return res.status(400).json({ error: out.error });
+      res.json(out);
+    } catch (e: any) {
+      console.error("[clients:round-import]", e?.message ?? e);
+      res.status(500).json({ error: "Round import failed" });
+    }
+  });
+
   // ── Blocked in CRC / stalled (Dec 2, 2026) ─────────────────────────────
   app.get("/api/admin/clients/blocked-counts", requireAdmin, denyAffiliateAccess, async (_req: AuthedRequest, res) => {
     try {
@@ -64400,6 +64800,28 @@ function buildApp() {
     } catch (e: any) {
       console.error("[clients:blocked-counts]", e?.message ?? e);
       res.status(500).json({ error: "Failed to load blocked counts" });
+    }
+  });
+  app.post("/api/admin/clients/:id/crc-blocks", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    try {
+      const clientId = Number(req.params.id);
+      const reason = String(req.body?.reason || "");
+      if (!clientId || !(CRC_BLOCK_REASONS as readonly string[]).includes(reason)) {
+        return res.status(400).json({ error: "A valid reason is required", code: "invalid_reason" });
+      }
+      const [[c]] = await pool.query<RowDataPacket[]>(`SELECT id FROM clients WHERE id = ? LIMIT 1`, [clientId]);
+      if (!c) return res.status(404).json({ error: "Client not found" });
+      const [[open]] = await pool.query<RowDataPacket[]>(
+        `SELECT id FROM client_crc_blocks WHERE client_id = ? AND reason = ? AND fixed_at IS NULL`,
+        [clientId, reason],
+      );
+      if (open) return res.status(409).json({ error: "Already blocked for this reason", code: "already_blocked" });
+      const note = String(req.body?.note || "").trim().slice(0, 500) || null;
+      const out = await setClientCrcBlock({ clientId, reason: reason as CrcBlockReasonKey, note, adminId: Number(req.auth!.id), via: "panel" });
+      res.json({ ok: true, ...out });
+    } catch (e: any) {
+      console.error("[clients:crc-block-set]", e?.message ?? e);
+      res.status(500).json({ error: "Failed to block client" });
     }
   });
   app.post("/api/admin/clients/:id/crc-blocks/:blockId/fix", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {

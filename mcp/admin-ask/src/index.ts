@@ -48,6 +48,9 @@ const FALLBACK_SEND_TOOLS = new Set([
   "send_whatsapp",
   "send_wa",
   "send_social_reply",
+  // Destructive overwrites (round stage + dates): ask the user too.
+  "import_client_rounds",
+  "set_round_completed",
 ]);
 
 function toolAnnotations(t: ToolDef): ToolAnnotations {

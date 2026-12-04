@@ -4293,6 +4293,80 @@
         "min": "Add a short note",
         "max": "Keep it under 500 characters"
       }
+    },
+    "set": {
+      "button": "Block in CRC",
+      "title": "Why is this client blocked in CRC?",
+      "reasonLabel": "Reason",
+      "alreadyOpen": "Already blocked for this reason",
+      "notePlaceholder": "Optional note, e.g. CRC shows login rejected since 12/01",
+      "noteLabel": "Note",
+      "confirm": "Block client",
+      "done": "Blocked: {{reason}}",
+      "failed": "Could not block the client",
+      "errors": {
+        "reason": "Choose a reason"
+      }
     }
+  },
+  "roundImport": {
+    "button": "Import CRC rounds",
+    "title": "Import rounds from CRC",
+    "intro": "Upload a CSV with columns email, phone, round and start_date (MM/DD/YYYY). Clients are matched by email, then phone. Each round's date = start date + 30 days per round.",
+    "silent": "Silent correction: clients and referrers are not texted or emailed, and no calendar invites are sent. Every change is saved in the stage history and audit log.",
+    "choose": "Choose CSV file",
+    "template": "Download template",
+    "interval": "Schedule: start date + {{days}} days per round.",
+    "apply": "Apply {{count}} changes",
+    "appliedToast": "{{count}} clients updated",
+    "failedRows": "{{count}} rows failed — see the audit log",
+    "failed": "Round import failed",
+    "summary": {
+      "total": "Rows",
+      "change": "Will change",
+      "same": "Already correct",
+      "unmatched": "Not found",
+      "invalid": "Invalid",
+      "skipped": "Skipped",
+      "applied": "Applied",
+      "failed": "Failed"
+    },
+    "col": {
+      "client": "Client",
+      "change": "Round",
+      "start": "CRC start",
+      "status": "Result"
+    },
+    "confirm": {
+      "title": "Overwrite rounds for {{count}} clients?",
+      "body": "You are about to apply the CRC import to {{count}} clients. Their current round and round dates in OFG will be replaced.",
+      "stage": "The board stage (Round 1–5) changes to the CRC round.",
+      "dates": "All round end dates are recalculated from the CRC start date (+30 days per round); current dates are lost.",
+      "silent": "No message is sent to clients, referrers or calendars.",
+      "go": "Yes, overwrite {{count}} clients"
+    }
+  },
+  "roundCompleted": {
+    "button": "Round completed",
+    "title": "Record a finished round",
+    "round": "Round finished",
+    "roundN": "Round {{n}}",
+    "date": "Finished on",
+    "invalid": "Choose a round (1–5) and a date",
+    "preview": "Preview new dates",
+    "confirm": "Yes, save round and dates",
+    "move": "Board: {{from}} → {{to}}",
+    "silent": "Next rounds end every 30 days. Silent: no message to the client, referrers or calendar.",
+    "done": "Round {{round}} recorded; dates updated",
+    "failed": "Could not update the round",
+    "confirmTitle": "Overwrite round dates for {{name}}?",
+    "confirmBody": "Round {{round}} will be marked finished on {{date}}.",
+    "confirmStage": "Board moves {{from}} → {{to}}.",
+    "confirmDates": "This round and every later round get new end dates (+30 days each); current dates are lost."
+  },
+  "destructiveConfirm": {
+    "cannotUndo": "This is a destructive change. Current values are overwritten and there is no undo button.",
+    "understand": "I reviewed the preview and understand this overwrites the current data.",
+    "cancel": "Cancel"
   }
 }

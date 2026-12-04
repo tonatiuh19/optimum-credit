@@ -165,3 +165,36 @@ describe("MCP: list_blocked_clients / set_client_block / mark_client_block_fixed
     expect(r).toMatchObject({ ok: false, error: "forbidden" });
   });
 });
+
+describe("Block in CRC from the client panel (POST /api/admin/clients/:id/crc-blocks)", () => {
+  const CESAR = 90001;
+  let app: ReturnType<typeof createServer>;
+  let token = "";
+  let target = 0;
+  beforeAll(async () => {
+    app = createServer();
+    const [[a]] = await pool.query<any>(`SELECT email FROM admins WHERE id = ?`, [CESAR]);
+    token = await createSession("admin", CESAR, String(a.email), "127.0.0.1", `vitest-${RUN}-set`);
+    target = await client("active", "set");
+  }, 60_000);
+  afterAll(async () => {
+    await pool.query(`DELETE FROM audit_logs WHERE action IN ('client.crc_block_set','client.crc_block_fixed') AND entity_id = ?`, [target]);
+    await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: [target] });
+  }, 60_000);
+  const block = (body: Record<string, unknown>, cid = target) =>
+    request(app).post(`/api/admin/clients/${cid}/crc-blocks`).set("Authorization", `Bearer ${token}`).send(body);
+
+  it("blocks with a reason, refuses duplicates and bad reasons, reopens after a fix", async () => {
+    expect((await block({ reason: "nope" })).body.code).toBe("invalid_reason");
+    expect((await block({ reason: "invalid_login" }, 999999999)).status).toBe(404);
+    const ok = await block({ reason: "invalid_login", note: "Login rejected" });
+    expect(ok.status).toBe(200);
+    expect(ok.body.block_status.crc_blocks).toEqual([expect.objectContaining({ reason: "invalid_login", source: "manual", note: "Login rejected" })]);
+    expect((await block({ reason: "invalid_login" })).body.code).toBe("already_blocked");
+    const id = ok.body.block_status.crc_blocks[0].id;
+    await request(app).post(`/api/admin/clients/${target}/crc-blocks/${id}/fix`).set("Authorization", `Bearer ${token}`).send({ note: "New login received" });
+    const again = await block({ reason: "invalid_login" });
+    expect(again.status).toBe(200);
+    expect(again.body.block_status.crc_blocks).toHaveLength(1);
+  });
+});

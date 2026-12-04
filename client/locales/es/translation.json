@@ -4293,6 +4293,80 @@
         "min": "Agrega una nota breve",
         "max": "Máximo 500 caracteres"
       }
+    },
+    "set": {
+      "button": "Bloquear en CRC",
+      "title": "¿Por qué está bloqueado en CRC?",
+      "reasonLabel": "Motivo",
+      "alreadyOpen": "Ya está bloqueado por este motivo",
+      "notePlaceholder": "Nota opcional, p. ej. CRC muestra login rechazado desde el 12/01",
+      "noteLabel": "Nota",
+      "confirm": "Bloquear cliente",
+      "done": "Bloqueado: {{reason}}",
+      "failed": "No se pudo bloquear al cliente",
+      "errors": {
+        "reason": "Elige un motivo"
+      }
     }
+  },
+  "roundImport": {
+    "button": "Importar rondas de CRC",
+    "title": "Importar rondas desde CRC",
+    "intro": "Sube un CSV con las columnas email, phone, round y start_date (MM/DD/AAAA). Los clientes se buscan por email y luego por teléfono. La fecha de cada ronda = fecha de inicio + 30 días por ronda.",
+    "silent": "Corrección silenciosa: no se envían textos ni correos a clientes ni referidos, ni invitaciones de calendario. Cada cambio queda en el historial de etapas y en la auditoría.",
+    "choose": "Elegir archivo CSV",
+    "template": "Descargar plantilla",
+    "interval": "Calendario: fecha de inicio + {{days}} días por ronda.",
+    "apply": "Aplicar {{count}} cambios",
+    "appliedToast": "{{count}} clientes actualizados",
+    "failedRows": "{{count}} filas fallaron — revisa la auditoría",
+    "failed": "Falló la importación de rondas",
+    "summary": {
+      "total": "Filas",
+      "change": "Cambiarán",
+      "same": "Ya correctos",
+      "unmatched": "No encontrados",
+      "invalid": "Inválidos",
+      "skipped": "Omitidos",
+      "applied": "Aplicados",
+      "failed": "Fallidos"
+    },
+    "col": {
+      "client": "Cliente",
+      "change": "Ronda",
+      "start": "Inicio CRC",
+      "status": "Resultado"
+    },
+    "confirm": {
+      "title": "¿Sobrescribir las rondas de {{count}} clientes?",
+      "body": "Vas a aplicar la importación de CRC a {{count}} clientes. Su ronda actual y sus fechas de ronda en OFG se reemplazan.",
+      "stage": "La etapa del tablero (Ronda 1–5) cambia a la ronda de CRC.",
+      "dates": "Todas las fechas de fin de ronda se recalculan desde la fecha de inicio de CRC (+30 días por ronda); las fechas actuales se pierden.",
+      "silent": "No se envía ningún mensaje a clientes, referidos ni calendarios.",
+      "go": "Sí, sobrescribir {{count}} clientes"
+    }
+  },
+  "roundCompleted": {
+    "button": "Ronda terminada",
+    "title": "Registrar una ronda terminada",
+    "round": "Ronda terminada",
+    "roundN": "Ronda {{n}}",
+    "date": "Terminó el",
+    "invalid": "Elige una ronda (1–5) y una fecha",
+    "preview": "Ver fechas nuevas",
+    "confirm": "Sí, guardar ronda y fechas",
+    "move": "Tablero: {{from}} → {{to}}",
+    "silent": "Las siguientes rondas terminan cada 30 días. Silencioso: sin mensaje al cliente, referidos ni calendario.",
+    "done": "Ronda {{round}} registrada; fechas actualizadas",
+    "failed": "No se pudo actualizar la ronda",
+    "confirmTitle": "¿Sobrescribir las fechas de ronda de {{name}}?",
+    "confirmBody": "La Ronda {{round}} se marcará como terminada el {{date}}.",
+    "confirmStage": "El tablero pasa de {{from}} a {{to}}.",
+    "confirmDates": "Esta ronda y todas las siguientes reciben fechas nuevas (+30 días cada una); las fechas actuales se pierden."
+  },
+  "destructiveConfirm": {
+    "cannotUndo": "Este es un cambio destructivo. Los valores actuales se sobrescriben y no hay botón para deshacer.",
+    "understand": "Revisé la vista previa y entiendo que esto sobrescribe los datos actuales.",
+    "cancel": "Cancelar"
   }
 }

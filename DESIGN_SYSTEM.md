@@ -207,8 +207,16 @@ Surfaces: New Case schedule, Client panel Payment Schedule, Admin Payments split
 ## Clients blocked in CRC + stalled (Dec 2, 2026)
 
 - `ClientBlockBadges` (`client/components/admin/`): one destructive pill per active CRC block reason (icon + label, hover = what to do) and an accent "Stalled Nd" pill for active/onboarding clients whose last progress round is 35+ days old (clients with no round in OFG are not flagged). Shown under the name in Clients, on Pipeline case cards and in the client panel (size md). Renders nothing for a client with no issue.
-- **Blocked view:** `ClientBlockedFilter` above the Clients table: All clients | Blocked (destructive count); when on, chips with counts narrow to one reason or Stalled 35d+ (`blocked` query param). **Mark fixed:** `CrcBlockFixButton` next to each badge in the client panel opens a popover (Formik + Yup, note 3–500 chars required); the row keeps `fixed_at` / `fixed_note` as history. Hidden for affiliates.
+- **Blocked view:** `ClientBlockedFilter` above the Clients table: All clients | Blocked (destructive count); when on, chips with counts narrow to one reason or Stalled 35d+ (`blocked` query param). **Block in CRC:** `CrcBlockSetButton` (dashed destructive pill next to the badges in the client panel) opens a popover: reason cards with hints (reasons already open are disabled) + optional note (Formik + Yup). **Mark fixed:** `CrcBlockFixButton` next to each badge in the client panel opens a popover (Formik + Yup, note 3–500 chars required); the row keeps `fixed_at` / `fixed_note` as history. Hidden for affiliates.
 - Data: `client_crc_blocks` (one row per client + reason; active while `fixed_at` IS NULL; loaded from Simula's CRC export). `block_status` is attached in two queries per list and never sent to affiliate accounts.
+
+## CRC round import (Dec 3, 2026)
+
+- **Clients → Import CRC rounds** (release managers only, `is_release_manager` on the session user): `RoundImportDialog` — choose CSV (or download the template) → instant preview with chips (Will change / Already correct / Not found / Invalid / Skipped) and a row table (Round R5 → R2, CRC start) → **Apply N changes**. An accent notice states it is silent. Corrections never text/email clients or referrers and never send calendar invites; cancelled clients are never reopened.
+
+- **Round completed** (client panel → Schedule tab, `RoundCompletedButton`): pick the round and the day it finished → preview shows the board move and every round date (changed ones bold, old date struck through) → Save. Next rounds end every 30 days; silent. Same core as MCP `set_round_completed`.
+
+- **Destructive confirmation** (`DestructiveConfirmDialog`, reusable): last step before any change that overwrites data with no undo. Destructive-red icon + title, a plain sentence of what happens, a bullet list of consequences, a red "no undo" notice, and the confirm button stays disabled until "I reviewed the preview and understand…" is ticked. Used by the CRC round import and Round completed (both still preview first).
 
 ## Affiliates
 

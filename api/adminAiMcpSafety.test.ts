@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   ADMIN_AI_MCP_INSTRUCTIONS,
   ADMIN_AI_SEND_TOOLS,
+  ADMIN_AI_DESTRUCTIVE_TOOLS,
   ADMIN_AI_TOOLS,
   ADMIN_AI_WRITE_TOOLS,
   adminAiMcpHourlyLimit,
@@ -60,9 +61,17 @@ describe("MCP annotations", () => {
     });
   });
 
+  it("destructive overwrites ask the user like sends (no open world)", () => {
+    expect([...ADMIN_AI_DESTRUCTIVE_TOOLS].sort()).toEqual(["import_client_rounds", "set_round_completed"]);
+    for (const n of ADMIN_AI_DESTRUCTIVE_TOOLS) {
+      expect(ADMIN_AI_WRITE_TOOLS.has(n), n).toBe(true);
+      expect(adminAiToolAnnotations(n), n).toMatchObject({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+    }
+  });
+
   it("internal writes stay dry-run friendly but are not idempotent", () => {
     for (const n of ADMIN_AI_WRITE_TOOLS) {
-      if (ADMIN_AI_SEND_TOOLS.has(n)) continue;
+      if (ADMIN_AI_SEND_TOOLS.has(n) || ADMIN_AI_DESTRUCTIVE_TOOLS.has(n)) continue;
       expect(adminAiToolAnnotations(n), n).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: false });
     }
   });

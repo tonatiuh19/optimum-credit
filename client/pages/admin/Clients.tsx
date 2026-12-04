@@ -19,6 +19,7 @@ import {
   ChevronDown,
   Upload,
   Download,
+  ListRestart,
   Loader2,
 } from "lucide-react";
 import { useFormik } from "formik";
@@ -74,6 +75,7 @@ import { LabelMultiSelect } from "@/components/admin/LabelMultiSelect";
 import { LabelChips } from "@/components/admin/LabelChips";
 import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
+import { RoundImportDialog } from "@/components/admin/RoundImportDialog";
 import ClientReferrersEditor, {
   emptyReferrerSlots,
   linksToReferrerSlots,
@@ -748,6 +750,7 @@ export default function AdminClients() {
   const { t } = useTranslation();
   const { clients, clientsPagination, clientsLoading, clientsExporting, clientBlockedCounts } =
     useAppSelector((s) => s.admin);
+  const [roundImportOpen, setRoundImportOpen] = useState(false);
   /** Blocked view (CRC blocks / stalled); not shown to affiliates. */
   const [blockedView, setBlockedView] = useState<ClientBlockedValue>(null);
   const { labels } = useAppSelector((s) => s.prospects);
@@ -1067,6 +1070,17 @@ export default function AdminClients() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {user?.is_release_manager && (
+              <button
+                type="button"
+                onClick={() => setRoundImportOpen(true)}
+                className="inline-flex items-center gap-2 h-9 px-4 rounded-lg border border-input bg-background text-sm font-medium hover:bg-muted transition-colors"
+                data-testid="round-import-open"
+              >
+                <ListRestart className="w-4 h-4" />
+                {t("roundImport.button")}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleExportCsv()}
@@ -1441,6 +1455,9 @@ export default function AdminClients() {
           );
         })()}
 
+      {user?.is_release_manager && (
+        <RoundImportDialog open={roundImportOpen} onOpenChange={setRoundImportOpen} onApplied={() => loadClients(1)} />
+      )}
       {!isAffiliate && (
         <ClientBlockedFilter value={blockedView} onChange={setBlockedView} counts={clientBlockedCounts} />
       )}

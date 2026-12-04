@@ -67,6 +67,9 @@ import type {
   LeadSignalsResponse,
   ClientBlockedCounts,
   ClientBlockStatus,
+  CrcBlockReason,
+  RoundImportResult,
+  RoundCompletedResult,
 } from "@shared/api";
 
 interface AdminState {
@@ -574,11 +577,57 @@ export const reviewDocument = createAsyncThunk<
   await api.post(`/admin/documents/${id}/review`, { decision, reason });
 });
 
+/** "Round N completed on date X": preview (apply=false) or apply; refreshes the panel client on apply. */
+export const markRoundCompleted = createAsyncThunk(
+  "admin/roundCompleted",
+  async (args: { clientId: number; round: number; completedOn: string; apply: boolean }, { dispatch, rejectWithValue }) => {
+    try {
+      const { data } = await api.post<RoundCompletedResult>(`/admin/clients/${args.clientId}/round-completed`, {
+        round: args.round,
+        completed_on: args.completedOn,
+        apply: args.apply,
+      });
+      if (args.apply) void dispatch(fetchPanelClient(args.clientId));
+      return data;
+    } catch (e: any) {
+      return rejectWithValue(formatAxiosError(e, "Could not update the round"));
+    }
+  },
+);
+
+/** CRC round import: preview (apply=false) or apply. Errors come back as a message. */
+export const runClientRoundImport = createAsyncThunk(
+  "admin/clientRoundImport",
+  async (args: { csv: string; apply: boolean }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post<RoundImportResult>("/admin/clients/round-import", args);
+      return data;
+    } catch (e: any) {
+      return rejectWithValue(formatAxiosError(e, "Round import failed"));
+    }
+  },
+);
+
 /** Counts for the Clients "Blocked" toggle. */
 export const fetchClientBlockedCounts = createAsyncThunk("admin/clientBlockedCounts", async () => {
   const { data } = await api.get<ClientBlockedCounts>("/admin/clients/blocked-counts");
   return data;
 });
+
+/** Block a client in CRC with a reason; refreshes the panel client + counts. */
+export const setClientCrcBlock = createAsyncThunk(
+  "admin/setCrcBlock",
+  async (args: { clientId: number; reason: CrcBlockReason; note: string }, { dispatch, rejectWithValue }) => {
+    try {
+      const { data } = await api.post(`/admin/clients/${args.clientId}/crc-blocks`, { reason: args.reason, note: args.note || null });
+      void dispatch(fetchPanelClient(args.clientId));
+      void dispatch(fetchClientBlockedCounts());
+      return { clientId: args.clientId, block_status: data.block_status as ClientBlockStatus };
+    } catch (e: any) {
+      return rejectWithValue(formatAxiosError(e, "Could not block client"));
+    }
+  },
+);
 
 /** Mark one CRC block fixed (note required); refreshes the panel client + counts. */
 export const markClientCrcBlockFixed = createAsyncThunk(
@@ -1915,6 +1964,10 @@ const slice = createSlice({
     });
     b.addCase(fetchClientBlockedCounts.fulfilled, (s, a) => {
       s.clientBlockedCounts = a.payload;
+    });
+    b.addCase(setClientCrcBlock.fulfilled, (s, a) => {
+      const row = s.clients.find((c) => c.id === a.payload.clientId);
+      if (row) row.block_status = a.payload.block_status;
     });
     b.addCase(markClientCrcBlockFixed.fulfilled, (s, a) => {
       // Update the row in the current Clients list right away.

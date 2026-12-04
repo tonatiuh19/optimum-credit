@@ -4401,6 +4401,8 @@ paths:
               - send_contact_sms
               - send_contact_whatsapp
               - send_contact_email
+              - set_round_completed
+              - import_client_rounds
               - list_blocked_clients
               - set_client_block
               - mark_client_block_fixed
@@ -7841,6 +7843,28 @@ paths:
         "500":
           description: Export failed
 
+  /admin/clients/{id}/round-completed:
+    post:
+      tags: [Admin]
+      summary: Record that a client finished a round on a date (staff, not affiliates)
+      description: "Body { round: 1-5, completed_on: MM/DD/YYYY | YYYY-MM-DD, apply: boolean }. That round's date = completed_on; later rounds end every 30 days after it; earlier rounds keep their dates (back-filled 30 days apart when missing); board moves to round+1 (stays Round 5 after Round 5). Preview unless apply=true. Silent (no client/referrer/calendar messages); audited client.round_completed."
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: "{ ok, applied, preview { from_stage, to_stage, schedule_before, schedule_after } }" }
+        "400": { description: invalid_round | invalid_date }
+        "404": { description: not_found }
+        "409": { description: cancelled | no_case | reports_ahead (a later round report already exists) }
+  /admin/clients/round-import:
+    post:
+      tags: [Admin]
+      summary: Bulk-correct client rounds + round schedules from CRC (release managers only)
+      description: "Body { csv: CSV text with header email, phone, round, start_date (MM/DD/YYYY), apply: boolean }. Matches by email then phone; schedule = start + 30 days per round. Preview (apply=false) returns every row classified change | same | unmatched | invalid | skipped (cancelled, duplicate, or OFG already has a later round report). Apply is silent: no client/referrer messages and no calendar invites; stage history + audit clients.round_import."
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200": { description: "{ ok, applied, summary, interval_days, rows, failures }" }
+        "400": { description: Empty file or missing columns }
+        "403": { description: Not a release manager }
   /admin/clients/blocked-counts:
     get:
       tags: [Admin]
@@ -7848,6 +7872,19 @@ paths:
       description: "{ total (clients with an open CRC block or stalled 35+ days), crc, stalled, reasons: { invalid_login, monitoring_error, billing_lapsed, new_report, missing_documents } }"
       security: [{ BearerAuth: [] }]
       responses: { "200": { description: Counts } }
+  /admin/clients/{id}/crc-blocks:
+    post:
+      tags: [Admin]
+      summary: Block a client in CRC from the client panel (staff only; reopens a fixed reason; audited client.crc_block_set)
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, enum: [invalid_login, monitoring_error, billing_lapsed, new_report, missing_documents] }, note: { type: string } } } } }
+      responses:
+        "200": { description: "{ ok, block_status }" }
+        "400": { description: invalid_reason }
+        "404": { description: Client not found }
+        "409": { description: already_blocked }
   /admin/clients/{id}/crc-blocks/{blockId}/fix:
     post:
       tags: [Admin]
