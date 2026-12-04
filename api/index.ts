@@ -5761,13 +5761,13 @@ export const ADMIN_AI_TOOLS: Array<{
   {
     name: "set_round_completed",
     description:
-      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Record that a client finished a round on a date (e.g. Simula finished Round 3 on 12/03): that round\'s date = completed_on, each following round ends 30 days after the previous one (Round 4 → 01/02…), earlier rounds keep their dates, and the board moves to the next round. Pass client_id, or client_ids for several clients finished the same day. Silent: no client, referrer or calendar messages. ALWAYS preview first (confirm=false), then confirm=true + confirm_phrase="CONFIRM".',
+      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Record that a client finished a round on a date (e.g. Simula finished Round 3 on 12/03): that round\'s date = completed_on, each following round ends 30 days after the previous one (Round 4 → 01/02…), earlier rounds keep their dates, and the board moves to the next round. Works for extended programs too (Rounds 6–24: the board stays on Round 5, the dates are saved per round, and the program is extended if needed). Pass client_id, or client_ids for several clients finished the same day. Silent: no client, referrer or calendar messages. ALWAYS preview first (confirm=false), then confirm=true + confirm_phrase="CONFIRM".',
     input_schema: {
       type: "object",
       properties: {
         client_id: { type: "integer" },
         client_ids: { type: "array", items: { type: "integer" }, description: "Several clients that finished the same round the same day (max 100)" },
-        round: { type: "integer", description: "Round that was completed (1–5)" },
+        round: { type: "integer", description: "Round that was completed (1–24; extended programs supported)" },
         completed_on: { type: "string", description: "MM/DD/YYYY or YYYY-MM-DD" },
         confirm: { type: "boolean" },
         confirm_phrase: { type: "string" },
@@ -41212,7 +41212,9 @@ export async function setRoundCompleted(opts: {
   via: "panel" | "mcp";
 }): Promise<{ ok: true; applied: boolean; preview: RoundCompletedPreview } | { ok: false; status: number; error: string; code: string }> {
   const round = Number(opts.round);
-  if (!Number.isInteger(round) || round < 1 || round > 5) return { ok: false, status: 400, error: "round must be 1–5", code: "invalid_round" };
+  if (!Number.isInteger(round) || round < 1 || round > ABSOLUTE_MAX_ROUNDS) {
+    return { ok: false, status: 400, error: `round must be 1–${ABSOLUTE_MAX_ROUNDS}`, code: "invalid_round" };
+  }
   const completedOn = parseImportDate(opts.completedOn);
   if (!completedOn) return { ok: false, status: 400, error: "completed_on must be MM/DD/YYYY or YYYY-MM-DD", code: "invalid_date" };
   const [[c]] = await pool.query<RowDataPacket[]>(
@@ -41227,15 +41229,20 @@ export async function setRoundCompleted(opts: {
   if (highestReport > round) {
     return { ok: false, status: 409, error: `OFG already has a Round ${highestReport} report — reset those reports first`, code: "reports_ahead" };
   }
+  const [[cs]] = await pool.query<RowDataPacket[]>(`SELECT max_rounds FROM credit_repair_cases WHERE id = ? LIMIT 1`, [caseId]);
+  const currentMax = clampMaxRounds(cs?.max_rounds);
+  // Extended programs (Rounds 6–24): the case must allow at least the next round.
+  const neededMax = Math.min(ABSOLUTE_MAX_ROUNDS, Math.max(currentMax, round + 1));
   const [[sch]] = await pool.query<RowDataPacket[]>(
-    `SELECT round_1_date, round_2_date, round_3_date, round_4_date, round_5_date FROM case_round_schedules WHERE case_id = ? LIMIT 1`,
+    `SELECT round_1_date, round_2_date, round_3_date, round_4_date, round_5_date, extended_dates_json FROM case_round_schedules WHERE case_id = ? LIMIT 1`,
     [caseId],
   );
+  const ext: Record<string, string> = parseWizardJsonField<Record<string, string>>(sch?.extended_dates_json as any) ?? {};
   const before: Record<string, string | null> = {};
-  const after = {} as Record<"round_1_date" | "round_2_date" | "round_3_date" | "round_4_date" | "round_5_date", string>;
-  for (let k = 1; k <= 5; k++) {
-    const key = `round_${k}_date` as keyof typeof after;
-    before[key] = sch?.[key] ? mysqlDateToYmd(sch[key]) : null;
+  const after: Record<string, string> = {};
+  for (let k = 1; k <= neededMax; k++) {
+    const key = `round_${k}_date`;
+    before[key] = k <= 5 ? (sch?.[key] ? mysqlDateToYmd(sch[key]) : null) : ext[String(k)] ?? null;
     after[key] =
       k === round
         ? completedOn
@@ -41243,7 +41250,11 @@ export async function setRoundCompleted(opts: {
           ? ymdPlusDays(completedOn, ROUND_IMPORT_INTERVAL_DAYS * (k - round))
           : before[key] ?? ymdPlusDays(completedOn, -ROUND_IMPORT_INTERVAL_DAYS * (round - k));
   }
+  // The board has stages Round 1–5 only; extended rounds stay on Round 5 (dates still track each round).
   const toStage = round < 5 ? `round_${round + 1}` : "round_5";
+  const notes: string[] = [];
+  if (round >= 5) notes.push(`Board stays on Round 5 (its last round stage); Round ${round + 1 <= ABSOLUTE_MAX_ROUNDS ? round + 1 : round} end date is saved in the schedule.`);
+  if (neededMax > currentMax) notes.push(`Program extended from ${currentMax} to ${neededMax} rounds.`);
   const preview: RoundCompletedPreview = {
     client_id: Number(c.id),
     name: `${c.first_name || ""} ${c.last_name || ""}`.trim(),
@@ -41253,17 +41264,30 @@ export async function setRoundCompleted(opts: {
     to_stage: toStage,
     schedule_before: before,
     schedule_after: after,
-    ...(round === 5 ? { note: "Round 5 is the last round stage: the stage stays Round 5" } : {}),
+    ...(notes.length ? { note: notes.join(" ") } : {}),
   };
   if (!opts.apply) return { ok: true, applied: false, preview };
+  if (neededMax > currentMax) {
+    await pool.query(`UPDATE credit_repair_cases SET max_rounds = ? WHERE id = ?`, [neededMax, caseId]);
+  }
   if (preview.from_stage !== toStage) {
     await advanceCasePipeline(pool, { clientId: opts.clientId, caseId, stage: toStage, adminId: opts.adminId, notes: `Round ${round} completed ${completedOn} (silent)` });
   }
-  await upsertCaseRoundSchedule(caseId, after, ROUND_IMPORT_INTERVAL_DAYS);
+  await upsertCaseRoundSchedule(
+    caseId,
+    { round_1_date: after.round_1_date, round_2_date: after.round_2_date, round_3_date: after.round_3_date, round_4_date: after.round_4_date, round_5_date: after.round_5_date },
+    ROUND_IMPORT_INTERVAL_DAYS,
+  );
+  // Rounds 6+: merged into the existing extended dates (rounds not recomputed keep their value).
+  const nextExt: Record<string, string> = { ...ext };
+  for (let k = 6; k <= neededMax; k++) nextExt[String(k)] = after[`round_${k}_date`];
+  if (neededMax >= 6) {
+    await pool.query(`UPDATE case_round_schedules SET extended_dates_json = ? WHERE case_id = ?`, [JSON.stringify(nextExt), caseId]);
+  }
   await pool.query(
     `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
      VALUES ('admin', ?, 'client.round_completed', 'client', ?, ?, 'success')`,
-    [opts.adminId, opts.clientId, JSON.stringify({ round, completed_on: completedOn, from: preview.from_stage, to: toStage, schedule: after, via: opts.via })],
+    [opts.adminId, opts.clientId, JSON.stringify({ round, completed_on: completedOn, from: preview.from_stage, to: toStage, max_rounds: { from: currentMax, to: neededMax }, schedule: after, via: opts.via })],
   );
   return { ok: true, applied: true, preview };
 }

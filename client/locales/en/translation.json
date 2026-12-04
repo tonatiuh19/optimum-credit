@@ -4352,7 +4352,7 @@
     "round": "Round finished",
     "roundN": "Round {{n}}",
     "date": "Finished on",
-    "invalid": "Choose a round (1–5) and a date",
+    "invalid": "Choose a round (1–24) and a date",
     "preview": "Preview new dates",
     "confirm": "Yes, save round and dates",
     "move": "Board: {{from}} → {{to}}",

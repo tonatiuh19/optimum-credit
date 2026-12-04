@@ -7847,7 +7847,7 @@ paths:
     post:
       tags: [Admin]
       summary: Record that a client finished a round on a date (staff, not affiliates)
-      description: "Body { round: 1-5, completed_on: MM/DD/YYYY | YYYY-MM-DD, apply: boolean }. That round's date = completed_on; later rounds end every 30 days after it; earlier rounds keep their dates (back-filled 30 days apart when missing); board moves to round+1 (stays Round 5 after Round 5). Preview unless apply=true. Silent (no client/referrer/calendar messages); audited client.round_completed."
+      description: "Body { round: 1-24, completed_on: MM/DD/YYYY | YYYY-MM-DD, apply: boolean }. That round's date = completed_on; later rounds end every 30 days after it; earlier rounds keep their dates (back-filled 30 days apart when missing); board moves to round+1 (Rounds 5–24 stay on Round 5; rounds 6+ dates go to extended_dates_json; the case program is extended to round+1 when needed). Preview unless apply=true. Silent (no client/referrer/calendar messages); audited client.round_completed."
       security: [{ BearerAuth: [] }]
       parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
       responses:

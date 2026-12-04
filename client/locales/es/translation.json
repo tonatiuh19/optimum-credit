@@ -4352,7 +4352,7 @@
     "round": "Ronda terminada",
     "roundN": "Ronda {{n}}",
     "date": "Terminó el",
-    "invalid": "Elige una ronda (1–5) y una fecha",
+    "invalid": "Elige una ronda (1–24) y una fecha",
     "preview": "Ver fechas nuevas",
     "confirm": "Sí, guardar ronda y fechas",
     "move": "Tablero: {{from}} → {{to}}",

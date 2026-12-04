@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { DestructiveConfirmDialog } from "@/components/admin/DestructiveConfirmDialog";
 
 export const roundCompletedSchema = Yup.object({
-  round: Yup.number().integer().min(1, "round").max(5, "round").required("round"),
+  round: Yup.number().integer().min(1, "round").max(24, "round").required("round"),
   completedOn: Yup.string().matches(/^\d{4}-\d{2}-\d{2}$/, "date").required("date"),
 });
 
@@ -52,7 +52,7 @@ export function RoundCompletedButton({ clientId, currentStage, onApplied }: { cl
     setOpen(false);
     onApplied();
   };
-  const stageRound = Number(/^round_(\d)$/.exec(String(currentStage || ""))?.[1] || 1);
+  const stageRound = Number(/^round_(\d+)$/.exec(String(currentStage || ""))?.[1] || 1);
 
   const formik = useFormik({
     initialValues: { round: stageRound, completedOn: todayYmd() },
@@ -106,7 +106,7 @@ export function RoundCompletedButton({ clientId, currentStage, onApplied }: { cl
                 }}
                 className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
               >
-                {[1, 2, 3, 4, 5].map((r) => (
+                {Array.from({ length: 24 }, (_, i) => i + 1).map((r) => (
                   <option key={r} value={r}>
                     {t("roundCompleted.roundN", { n: r })}
                   </option>
@@ -131,11 +131,14 @@ export function RoundCompletedButton({ clientId, currentStage, onApplied }: { cl
           {error && <p className="text-xs text-destructive">{error}</p>}
 
           {preview && (
-            <div className="space-y-1.5 rounded-xl border border-border bg-muted/40 p-2.5 text-xs animate-in fade-in-0 duration-200" data-testid="round-completed-preview">
+            <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-xl border border-border bg-muted/40 p-2.5 text-xs animate-in fade-in-0 duration-200" data-testid="round-completed-preview">
               <div className="font-semibold">
                 {t("roundCompleted.move", { from: preview.from_stage.replace("round_", "R"), to: preview.to_stage.replace("round_", "R") })}
               </div>
-              {[1, 2, 3, 4, 5].map((k) => {
+              {Object.keys(preview.schedule_after)
+                .map((key) => Number(/round_(\d+)_date/.exec(key)?.[1]))
+                .sort((a, b) => a - b)
+                .map((k) => {
                 const key = `round_${k}_date`;
                 const changed = preview.schedule_before[key] !== preview.schedule_after[key];
                 return (

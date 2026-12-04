@@ -29,6 +29,8 @@ beforeAll(async () => {
   await client("d", "round_3");
   await client("e", "round_2");
   await client("f", "round_5");
+  await client("g", "round_5");
+  await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 11)`, [ids.g]);
   await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 4)`, [ids.f]);
 }, 60_000);
 
@@ -162,7 +164,8 @@ describe("setRoundCompleted (Simula finished round N on date X)", () => {
   it("refuses bad round/date, cancelled clients and unknown clients", async () => {
     const bad = (o: Partial<Parameters<typeof setRoundCompleted>[0]>) =>
       setRoundCompleted({ clientId: ids.e, round: 2, completedOn: "2026-12-03", adminId: CESAR, apply: false, via: "mcp", ...o }) as Promise<any>;
-    expect((await bad({ round: 6 })).code).toBe("invalid_round");
+    expect((await bad({ round: 25 })).code).toBe("invalid_round");
+    expect((await bad({ round: 0 })).code).toBe("invalid_round");
     expect((await bad({ completedOn: "13/45/2026" })).code).toBe("invalid_date");
     expect((await bad({ clientId: ids.c })).code).toBe("cancelled");
     expect((await bad({ clientId: 999999999 })).code).toBe("not_found");
@@ -176,5 +179,38 @@ describe("setRoundCompleted (Simula finished round N on date X)", () => {
     const done: any = await executeAdminAiTool("set_round_completed", { client_id: ids.e, round: 2, completed_on: "12/03/2026", confirm: true, confirm_phrase: "CONFIRM" }, { adminId: CESAR });
     expect(done).toMatchObject({ ok: true, data: { applied: true, updated: 1 } });
     await pool.query(`DELETE FROM audit_logs WHERE action = 'client.round_completed' AND entity_id = ?`, [ids.e]);
+  });
+});
+
+describe("setRoundCompleted: extended programs (Rounds 6–24)", () => {
+  it("Hugo case: report R11, finished 11/18 → R12 ends 12/18; board stays R5; program extended; extended dates saved", async () => {
+    const [[before]] = await pool.query<RowDataPacket[]>(`SELECT max_rounds FROM credit_repair_cases WHERE client_id = ?`, [ids.g]);
+    const r = await setRoundCompleted({ clientId: ids.g, round: 11, completedOn: "11/18/2026", adminId: CESAR, apply: true, via: "mcp" });
+    if ("code" in r) throw new Error(r.error);
+    expect(r.preview).toMatchObject({ round: 11, from_stage: "round_5", to_stage: "round_5" });
+    expect(r.preview.schedule_after.round_11_date).toBe("2026-11-18");
+    expect(r.preview.schedule_after.round_12_date).toBe("2026-12-18");
+    expect(r.preview.note).toContain("Board stays on Round 5");
+    const [[cs]] = await pool.query<RowDataPacket[]>(`SELECT max_rounds FROM credit_repair_cases WHERE client_id = ?`, [ids.g]);
+    expect(Number(cs.max_rounds)).toBeGreaterThanOrEqual(Math.max(12, Number(before.max_rounds)));
+    const [[s]] = await pool.query<RowDataPacket[]>(
+      `SELECT s.extended_dates_json ext, DATE_FORMAT(s.round_5_date,'%Y-%m-%d') r5 FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE c.client_id = ?`,
+      [ids.g],
+    );
+    const ext = typeof s.ext === "string" ? JSON.parse(s.ext) : s.ext;
+    expect(ext).toMatchObject({ "11": "2026-11-18", "12": "2026-12-18" });
+    expect(s.r5).toBe("2026-05-22"); // back-filled 30 days apart: 11/18 − 6×30 days
+  });
+
+  it("a later call only shifts that round onward and keeps earlier extended dates", async () => {
+    const r = await setRoundCompleted({ clientId: ids.g, round: 12, completedOn: "2026-12-20", adminId: CESAR, apply: true, via: "panel" });
+    if ("code" in r) throw new Error(r.error);
+    const [[s]] = await pool.query<RowDataPacket[]>(
+      `SELECT s.extended_dates_json ext FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE c.client_id = ?`,
+      [ids.g],
+    );
+    const ext = typeof s.ext === "string" ? JSON.parse(s.ext) : s.ext;
+    expect(ext).toMatchObject({ "11": "2026-11-18", "12": "2026-12-20", "13": "2027-01-19" });
+    await pool.query(`DELETE FROM audit_logs WHERE action = 'client.round_completed' AND entity_id = ?`, [ids.g]);
   });
 });
