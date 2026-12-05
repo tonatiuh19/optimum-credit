@@ -4401,6 +4401,17 @@ paths:
               - send_contact_sms
               - send_contact_whatsapp
               - send_contact_email
+              - list_support_tickets
+              - get_support_ticket
+              - reply_support_ticket
+              - set_support_ticket_status
+              - list_info_requests
+              - create_info_request
+              - review_info_request
+              - list_labels
+              - set_client_labels
+              - list_client_onboarding_tasks
+              - list_upcoming_round_ends
               - set_round_completed
               - import_client_rounds
               - list_blocked_clients

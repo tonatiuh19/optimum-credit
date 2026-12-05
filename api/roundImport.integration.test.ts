@@ -30,6 +30,7 @@ beforeAll(async () => {
   await client("e", "round_2");
   await client("f", "round_5");
   await client("g", "round_5");
+  await client("h", "round_1");
   await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 11)`, [ids.g]);
   await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 4)`, [ids.f]);
 }, 60_000);
@@ -212,5 +213,54 @@ describe("setRoundCompleted: extended programs (Rounds 6–24)", () => {
     const ext = typeof s.ext === "string" ? JSON.parse(s.ext) : s.ext;
     expect(ext).toMatchObject({ "11": "2026-11-18", "12": "2026-12-20", "13": "2027-01-19" });
     await pool.query(`DELETE FROM audit_logs WHERE action = 'client.round_completed' AND entity_id = ?`, [ids.g]);
+  });
+});
+
+describe("MCP round visibility (get_client, list_round_schedule by client, list_upcoming_round_ends)", () => {
+  const run = (name: string, args: Record<string, unknown>) => executeAdminAiTool(name, args, { adminId: CESAR }) as Promise<any>;
+  const todayPlus = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+
+  beforeAll(async () => {
+    // Round 1 finished 25 days ago → Round 2 ends in 5 days.
+    const r = await setRoundCompleted({ clientId: ids.h, round: 1, completedOn: todayPlus(-25), adminId: CESAR, apply: true, via: "mcp" });
+    if ("code" in r) throw new Error(r.error);
+    await pool.query(`INSERT INTO client_crc_blocks (client_id, reason) VALUES (?, 'billing_lapsed')`, [ids.h]);
+  }, 60_000);
+  afterAll(async () => {
+    await pool.query(`DELETE FROM client_crc_blocks WHERE client_id = ?`, [ids.h]);
+    await pool.query(`DELETE FROM audit_logs WHERE action = 'client.round_completed' AND entity_id = ?`, [ids.h]);
+  });
+
+  it("get_client includes round dates, the next round end and CRC blocks", async () => {
+    const r = await run("get_client", { client_id: ids.h });
+    expect(r.ok).toBe(true);
+    expect(r.data.round_schedule.next_round_end).toMatchObject({ round: 2, date: todayPlus(5), days_left: 5 });
+    expect(r.data.round_schedule.last_round_end).toMatchObject({ round: 1, date: todayPlus(-25) });
+    expect(r.data.block_status.crc_blocks.map((b: any) => b.reason)).toEqual(["billing_lapsed"]);
+  });
+
+  it("list_round_schedule works with client_id; unknown client is not_found", async () => {
+    const r = await run("list_round_schedule", { client_id: ids.h });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r.data)).toContain(todayPlus(5));
+    expect((await run("list_round_schedule", { client_id: 999999999 })).error).toBe("not_found");
+  });
+
+  it("extended rounds show up in the schedule (Round 12 from the Hugo case)", async () => {
+    const r = await run("get_client", { client_id: ids.g });
+    expect(r.data.round_schedule.dates["12"]).toBe("2026-12-20");
+  });
+
+  it("list_upcoming_round_ends: window, sort, blocked filter and validation", async () => {
+    const wk = await run("list_upcoming_round_ends", { days: 7 });
+    const mine = wk.data.clients.find((c: any) => c.client_id === ids.h);
+    expect(mine).toMatchObject({ round: 2, date: todayPlus(5), days_left: 5, blocked: ["billing_lapsed"], overdue: false });
+    const daysLeft = wk.data.clients.map((c: any) => c.days_left);
+    expect(daysLeft).toEqual([...daysLeft].sort((a, b) => a - b));
+    expect(wk.data.clients.every((c: any) => c.days_left <= 7)).toBe(true);
+    expect((await run("list_upcoming_round_ends", { days: 3 })).data.clients.some((c: any) => c.client_id === ids.h)).toBe(false);
+    expect((await run("list_upcoming_round_ends", { days: 7, blocked: false })).data.clients.some((c: any) => c.client_id === ids.h)).toBe(false);
+    expect((await run("list_upcoming_round_ends", { days: 7, blocked: true })).data.clients.every((c: any) => c.blocked.length > 0)).toBe(true);
+    expect((await run("list_upcoming_round_ends", { days: 999 })).data.window_days).toBe(60);
   });
 });

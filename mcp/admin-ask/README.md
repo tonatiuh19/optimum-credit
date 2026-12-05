@@ -39,7 +39,7 @@ OAuth callbacks we allow for Claude:
 | `search_contacts` / `get_contact` | CRM Contacts address book (not pipeline); active/unconverted only |
 | `list_funding_applications` / `get_funding_application` | Funding board search + one app + docs uploaded |
 | `funding_pipeline_summary` | Funding column counts (use instead of CR `pipeline_summary`) |
-| `list_round_schedule` | Round calendar dates (rounds 1–5 + extended rounds 6–24, case max rounds) |
+| `list_round_schedule` | Round calendar dates (rounds 1–5 + extended rounds 6–24, case max rounds) by `client_id`, `case_id` or `case_number` |
 | `list_reports_pending_approval` | Progress reports published but not sent (waiting for Approve & send, or held by the self-check) — approval happens in the CRM |
 | `get_scorecard` | GF-8 productivity scorecard: own card; Cesar / Alex can pass `admin_id` or `team=true` |
 | `get_lead_credit_insights` | Lead credit insights from the latest read (+ `history`): middle vs target, projected middle, readiness, negatives, utilization, inquiries, mortgage file, value, heat score, quick wins, next action |
@@ -89,6 +89,15 @@ Claude must collect fields, call with `confirm=false` (preview), show the user, 
 | `send_wa` | **Alias for `send_whatsapp`** |
 | `send_contact_whatsapp` | WhatsApp to CRM Contact (address book); dry-run → confirm; hub + `contacts.admin_notes` |
 | `list_sms` | Read recent SMS/call/WhatsApp hub messages for a client (optional `channel` filter); call rows include `call_insights_status` + short `insights_summary` when ready |
+| `list_support_tickets` / `get_support_ticket` | Client support tickets (default: not resolved/closed; filter status, client, search) and a ticket's full thread incl. internal notes. Read-only |
+| `reply_support_ticket` | Reply on a ticket (client sees it in the portal; `internal_note=true` = staff only); sets in_progress. Asks before sending; dry-run then confirm |
+| `set_support_ticket_status` | open / in_progress / waiting_client / resolved / closed. Dry-run then confirm |
+| `list_info_requests` | Portal info requests (default open + submitted = waiting for review); never returns submitted secrets. Read-only |
+| `create_info_request` | Ask a client for Smart Credit login, card, billing info or a custom form; client is emailed + texted. Asks before sending; dry-run then confirm |
+| `review_info_request` | Approve / reject a submitted request (reject needs a reason); client is emailed + texted. Asks before sending; dry-run then confirm |
+| `list_labels` / `set_client_labels` | Label catalog; add/remove labels on a client by slug. Dry-run then confirm |
+| `list_client_onboarding_tasks` | Staff view of a client's onboarding checklist (status, review, notes). Read-only |
+| `list_upcoming_round_ends` | Clients whose next round ends in the next `days` (default 7, max 60), soonest first: round, end date, days left, stage, owner, CRC blocks. `overdue=true` adds rounds already past with nothing scheduled after. Filters: `language`, `owner_admin_id`, `blocked`. Read-only |
 | `set_round_completed` | "Client finished Round N on date X": round N = that date, following rounds every 30 days (e.g. finished 12/03 → next ends 01/02), board → N+1. Rounds 1–24 (extended programs: board stays Round 5, dates saved per round, program extended if needed). `client_id` or `client_ids` (up to 100 finished the same day). Preview, then confirm. Silent |
 | `import_client_rounds` | Release managers: fix rounds + round schedules from a CRC CSV (`email, phone, round, start_date`; start + 30 days per round). Preview first, then confirm. Silent (no client/referrer/calendar messages); cancelled clients skipped |
 | `list_blocked_clients` | Clients CRC cannot work (Blocked tab): returns **every** client matching `blocked` = any (default) / crc / stalled / a reason (`invalid_login`, `monitoring_error`, `billing_lapsed`, `new_report`, `missing_documents`), optional `language`, `q`; each with open blocks (`block_id`, reason, since, note), `stalled_days`, owner, plus counts |

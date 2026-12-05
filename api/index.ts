@@ -75,6 +75,8 @@ import type {
   LeadCreditInsightsRow,
   ReferralPartnerLeaderboardResponse,
 } from "../shared/api";
+import { buildInfoRequestPresetFields, defaultInfoRequestTitles } from "../shared/infoRequestPresets";
+import type { InfoRequestPresetKey } from "../shared/api";
 // ============================================================================
 // INLINED HELPERS (Vercel serverless — do NOT runtime-import sibling api/*.ts)
 // Unit tests import from ./progressReportAlerts, ./ofgReportClaudeEnhance,
@@ -3297,6 +3299,11 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "mark_client_block_fixed",
   "import_client_rounds",
   "set_round_completed",
+  "reply_support_ticket",
+  "set_support_ticket_status",
+  "create_info_request",
+  "review_info_request",
+  "set_client_labels",
 ]);
 
 /** Writes that reach someone outside OFG (SMS / WhatsApp / email). MCP clients
@@ -3313,6 +3320,10 @@ export const ADMIN_AI_SEND_TOOLS: ReadonlySet<string> = new Set([
   "send_wa",
   // Instagram / Facebook DM reply to a person outside OFG.
   "send_social_reply",
+  // Reach the client: ticket replies show in their portal; info requests / reviews email + text them.
+  "reply_support_ticket",
+  "create_info_request",
+  "review_info_request",
   // Reach the client too: approving sends the report; rejecting a document texts + emails them.
   // Approving a holiday greeting texts every eligible client at its send time.
   "approve_holiday_greeting",
@@ -4217,10 +4228,11 @@ export const ADMIN_AI_TOOLS: Array<{
   {
     name: "list_round_schedule",
     description:
-      "Get expected round completion dates (calendar schedule) for a case.",
+      "Get expected round completion dates (calendar schedule, Rounds 1–24) for a client's case. Pass client_id (uses the active case), case_id or case_number.",
     input_schema: {
       type: "object",
       properties: {
+        client_id: { type: "integer", description: "Client id (uses their active case)" },
         case_id: { type: "integer" },
         case_number: { type: "string" },
       },
@@ -5754,6 +5766,147 @@ export const ADMIN_AI_TOOLS: Array<{
         unassign: { type: "boolean" },
         confirm: { type: "boolean" },
         confirm_phrase: { type: "string" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "list_support_tickets",
+    description: "Client support tickets (portal Help). Filter by status (open, in_progress, waiting_client, resolved, closed; default: everything not resolved/closed), client_id or q (subject / client name / email). Newest first, up to 100. Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["open", "in_progress", "waiting_client", "resolved", "closed", "all"] },
+        client_id: { type: "integer" },
+        q: { type: "string" },
+        limit: { type: "integer" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "get_support_ticket",
+    description: "One support ticket with every reply (client, staff and internal notes, oldest first). Read-only.",
+    input_schema: { type: "object", properties: { ticket_id: { type: "integer" } }, required: ["ticket_id"] },
+  },
+  {
+    name: "reply_support_ticket",
+    description:
+      'Reply to a support ticket. The client sees it in their portal (no email/SMS); internal_note=true keeps it staff-only. Sets the ticket to in_progress. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase="CONFIRM" after the user approves the exact text.',
+    input_schema: {
+      type: "object",
+      properties: {
+        ticket_id: { type: "integer" },
+        body: { type: "string" },
+        internal_note: { type: "boolean" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["ticket_id", "body"],
+    },
+  },
+  {
+    name: "set_support_ticket_status",
+    description: 'Change a ticket\'s status (open, in_progress, waiting_client, resolved, closed). Dry-run first, then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        ticket_id: { type: "integer" },
+        status: { type: "string", enum: ["open", "in_progress", "waiting_client", "resolved", "closed"] },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["ticket_id", "status"],
+    },
+  },
+  {
+    name: "list_info_requests",
+    description:
+      "Information requests sent to clients (portal Requests: Smart Credit login, card, billing info, custom). Filter by status (open, submitted = waiting for staff review, approved, rejected, cancelled; default open + submitted) or client_id. Secrets the client submitted are never returned. Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["open", "submitted", "approved", "rejected", "cancelled", "all"] },
+        client_id: { type: "integer" },
+        limit: { type: "integer" },
+      },
+      required: [],
+    },
+  },
+  {
+    name: "create_info_request",
+    description:
+      'Ask a client for information in their portal: preset smart_credit (monitoring login), payment_card, payment_billing, or custom (requires title_en, title_es and fields). The client is EMAILED and TEXTED a link. Optional message_en/es and due_at (YYYY-MM-DD). ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase="CONFIRM" after approval.',
+    input_schema: {
+      type: "object",
+      properties: {
+        client_id: { type: "integer" },
+        preset_key: { type: "string", enum: ["smart_credit", "payment_card", "payment_billing", "custom"] },
+        title_en: { type: "string" },
+        title_es: { type: "string" },
+        message_en: { type: "string" },
+        message_es: { type: "string" },
+        fields: { type: "array", items: { type: "object" }, description: "custom only: [{key,label_en,label_es,type:text|textarea|email|phone|secret|file,required}]" },
+        due_at: { type: "string" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["client_id", "preset_key"],
+    },
+  },
+  {
+    name: "review_info_request",
+    description:
+      'Approve or reject what a client submitted for an info request (status must be submitted). Rejecting needs rejection_reason; the client is emailed + texted the result. ALWAYS dry-run first, then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        request_id: { type: "integer" },
+        decision: { type: "string", enum: ["approved", "rejected"] },
+        rejection_reason: { type: "string" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["request_id", "decision"],
+    },
+  },
+  {
+    name: "list_labels",
+    description: "Every label staff can put on clients (slug, English/Spanish name, layer) — use the slug with set_client_labels. Read-only.",
+    input_schema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "set_client_labels",
+    description: 'Add and/or remove labels on a client by slug (from list_labels or get_client). Dry-run first, then confirm=true + confirm_phrase="CONFIRM".',
+    input_schema: {
+      type: "object",
+      properties: {
+        client_id: { type: "integer" },
+        add: { type: "array", items: { type: "string" } },
+        remove: { type: "array", items: { type: "string" } },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["client_id"],
+    },
+  },
+  {
+    name: "list_client_onboarding_tasks",
+    description: "A client's onboarding checklist (staff view): each task, whether it is required, its status (pending, completed…), staff review status and notes, completion date. Uses the client's active case. Read-only.",
+    input_schema: { type: "object", properties: { client_id: { type: "integer" } }, required: ["client_id"] },
+  },
+  {
+    name: "list_upcoming_round_ends",
+    description:
+      "Clients whose next round ends soon, across all active clients (e.g. \"who finishes a round this week?\"). For each: client, round, end date, days left, stage, language, owner and whether they are blocked in CRC. days = look-ahead window (default 7, max 60); overdue=true also lists rounds whose end date already passed with no later round scheduled. Filters: language (en|es), owner_admin_id, blocked (true = only blocked, false = only not blocked). Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Window in days from today (1–60, default 7)" },
+        overdue: { type: "boolean", description: "Also include clients whose last scheduled round end already passed" },
+        language: { type: "string", enum: ["en", "es"] },
+        owner_admin_id: { type: "integer" },
+        blocked: { type: "boolean" },
       },
       required: [],
     },
@@ -19668,6 +19821,69 @@ async function executeAdminAiTool(
       );
     }
 
+    if (
+      [
+        "list_support_tickets", "get_support_ticket", "reply_support_ticket", "set_support_ticket_status",
+        "list_info_requests", "create_info_request", "review_info_request",
+        "list_labels", "set_client_labels", "list_client_onboarding_tasks",
+      ].includes(name)
+    ) {
+      if (scope) return { ok: false, error: "forbidden", message: "Not available to affiliate accounts" };
+      return await mcpSupportTool(name, args, ctx.adminId);
+    }
+
+    if (name === "list_upcoming_round_ends") {
+      if (scope) return { ok: false, error: "forbidden", message: "Not available to affiliate accounts" };
+      const days = Math.min(60, Math.max(1, Number(args.days) || 7));
+      const where = ["c.status IN ('active','onboarding')", "cr.status = 'active'"];
+      const params: unknown[] = [];
+      if (args.language === "en" || args.language === "es") {
+        where.push("c.preferred_language = ?");
+        params.push(args.language);
+      }
+      if (Number(args.owner_admin_id) > 0) {
+        where.push("c.assigned_admin_id = ?");
+        params.push(Number(args.owner_admin_id));
+      }
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT c.id client_id, CONCAT(c.first_name, ' ', c.last_name) name, c.pipeline_stage, c.preferred_language,
+                CONCAT(a.first_name, ' ', a.last_name) owner, cr.id case_id
+         FROM clients c
+         JOIN credit_repair_cases cr ON cr.client_id = c.id
+         JOIN case_round_schedules s ON s.case_id = cr.id
+         LEFT JOIN admins a ON a.id = c.assigned_admin_id
+         WHERE ${where.join(" AND ")}`,
+        params,
+      );
+      const schedules = await loadRoundSchedulesForCases(rows.map((r) => Number(r.case_id)));
+      const blocks = await loadClientBlockStatus(rows.map((r) => Number(r.client_id)));
+      const today = new Date().toISOString().slice(0, 10);
+      const list: Array<Record<string, unknown>> = [];
+      for (const r of rows) {
+        const sch = schedules.get(Number(r.case_id));
+        if (!sch) continue;
+        const b = blocks.get(Number(r.client_id));
+        const isBlocked = !!b?.crc_blocks.length;
+        if (args.blocked === true && !isBlocked) continue;
+        if (args.blocked === false && isBlocked) continue;
+        const base = {
+          client_id: Number(r.client_id),
+          name: String(r.name || "").trim(),
+          stage: r.pipeline_stage,
+          language: r.preferred_language ?? null,
+          owner: r.owner ? String(r.owner).trim() : null,
+          blocked: isBlocked ? b!.crc_blocks.map((x) => x.reason) : [],
+        };
+        if (sch.next_round_end && sch.next_round_end.days_left <= days) list.push({ ...base, ...sch.next_round_end, overdue: false });
+        else if (args.overdue === true && !sch.next_round_end && sch.last_round_end) {
+          const daysLate = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${sch.last_round_end.date}T00:00:00Z`)) / 86_400_000);
+          list.push({ ...base, ...sch.last_round_end, days_left: -daysLate, overdue: true });
+        }
+      }
+      list.sort((x, y) => Number(x.days_left) - Number(y.days_left));
+      return { ok: true, data: { window_days: days, today, count: list.length, clients: list } };
+    }
+
     if (name === "set_round_completed") {
       if (scope) return { ok: false, error: "forbidden", message: "Not available to affiliate accounts" };
       const list = [...new Set([...(Array.isArray(args.client_ids) ? args.client_ids : []), args.client_id].map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -22024,6 +22240,10 @@ async function executeAdminAiTool(
           },
         ];
       }
+      // Dec 4, 2026: blocked-in-CRC / stalled badges and round end dates, so one call answers "how is X doing".
+      const crmStatus = scope ? null : (await loadClientBlockStatus([Number(r.id)])).get(Number(r.id)) ?? null;
+      const activeCase = await resolveActiveCaseId(pool, Number(r.id));
+      const roundSchedule = activeCase ? (await loadRoundSchedulesForCases([activeCase])).get(activeCase) ?? null : null;
       return {
         ok: true,
         data: {
@@ -22033,6 +22253,8 @@ async function executeAdminAiTool(
           phone: r.phone,
           status: r.status,
           client_pipeline_stage: r.pipeline_stage,
+          ...(crmStatus ? { block_status: crmStatus } : {}),
+          round_schedule: roundSchedule,
           preferred_language: r.preferred_language,
           city: r.city,
           state: r.state,
@@ -22471,6 +22693,12 @@ async function executeAdminAiTool(
     }
 
     if (name === "list_round_schedule") {
+      // Dec 4, 2026: also by client_id (the client's active case); scope still enforced by the case lookup.
+      if (!(Number(args.case_id) > 0) && !(typeof args.case_number === "string" && args.case_number.trim()) && Number(args.client_id) > 0) {
+        const cid = await resolveActiveCaseId(pool, Number(args.client_id));
+        if (!cid) return { ok: false, error: "not_found", message: "That client has no active case" };
+        args.case_id = cid;
+      }
       const hasId = args.case_id != null && Number(args.case_id) > 0;
       const hasNumber =
         typeof args.case_number === "string" && !!args.case_number.trim();
@@ -22478,7 +22706,7 @@ async function executeAdminAiTool(
         return {
           ok: false,
           error: "invalid_args",
-          message: "case_id or case_number is required",
+          message: "client_id, case_id or case_number is required",
         };
       }
       const caseRow = await adminAiResolveCaseRow(args, scopedIds);
@@ -41002,6 +41230,239 @@ async function notifyReportOverrideAlert(opts: {
   return sent;
 }
 
+/** Approve / reject what a client submitted for an info request (emails + texts the client). Shared by the CRM and the MCP. */
+async function reviewInfoRequestCore(idIn: number, adminId: number, bodyIn: unknown): Promise<{ status: number; body: any }> {
+      const id = Number(idIn);
+      if (!id || isNaN(id))
+        return { status: 400, body: { error: "Invalid id" } };
+      const { status, rejection_reason } = (bodyIn || {}) as Record<string, any>;
+      if (!["approved", "rejected"].includes(status))
+        return { status: 400, body: { error: "status must be approved or rejected" } };
+      if (status === "rejected" && !String(rejection_reason || "").trim())
+        return { status: 400, body: { error: "rejection_reason required" } };
+
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT r.*, c.first_name, c.email, c.phone, c.preferred_language
+         FROM client_info_requests r
+         JOIN clients c ON c.id = r.client_id
+         WHERE r.id = ? LIMIT 1`,
+        [id],
+      );
+      if (!rows[0]) return { status: 404, body: { error: "Not found" } };
+      if (!canAdminReviewInfoRequest(String(rows[0].status)))
+        return { status: 422, body: { error: "Only submitted requests can be reviewed" } };
+
+      await pool.query(
+        `UPDATE client_info_requests
+         SET status = ?, rejection_reason = ?, reviewed_at = NOW(), reviewed_by_admin_id = ?
+         WHERE id = ?`,
+        [
+          status,
+          status === "rejected" ? String(rejection_reason).trim() : null,
+          adminId,
+          id,
+        ],
+      );
+
+      // On Smart Credit approval, stamp connected_at
+      if (status === "approved" && rows[0].preset_key === "smart_credit") {
+        await pool.query(
+          `UPDATE clients SET smart_credit_connected_at = COALESCE(smart_credit_connected_at, NOW()) WHERE id = ?`,
+          [rows[0].client_id],
+        );
+      }
+
+      const lang = (rows[0].preferred_language as string) || "en";
+      const { title } = localizeInfoRequestCopy(
+        {
+          title_en: String(rows[0].title_en),
+          title_es: String(rows[0].title_es),
+        },
+        lang,
+      );
+      const portalUrl = `${APP_URL}/portal/requests`;
+      const emailTpl = tplInfoRequestReviewed({
+        firstName: String(rows[0].first_name || "there"),
+        title,
+        approved: status === "approved",
+        reason: rejection_reason,
+        portalUrl,
+        lang,
+      });
+      sendEmail({
+        to: String(rows[0].email),
+        subject: emailTpl.subject,
+        html: emailTpl.html,
+      }).catch((e) => console.error("[info-request:review:email]", e?.message));
+
+      if (rows[0].phone) {
+        const smsBody =
+          status === "approved"
+            ? lang === "es"
+              ? `Optimum Credit: tu información para "${title}" fue aprobada.`
+              : `Optimum Credit: your information for "${title}" was approved.`
+            : lang === "es"
+              ? `Optimum Credit: vuelve a enviar "${title}". Motivo: ${String(rejection_reason).trim()}. ${portalUrl}`
+              : `Optimum Credit: please resubmit "${title}". Reason: ${String(rejection_reason).trim()}. ${portalUrl}`;
+        sendClientSmsFromAdmin({
+          adminId: adminId,
+          to: String(rows[0].phone),
+          body: smsBody,
+        }).catch((e) => console.error("[info-request:review:sms]", e?.message));
+      }
+
+      return { status: 200, body: { ok: true, status } };
+}
+
+/** Client info request row → API shape (shared by the CRM routes and the MCP). */
+function mapInfoRequestRow(
+  row: RowDataPacket,
+  opts: { includeSecrets?: boolean; files?: RowDataPacket[] } = {},
+) {
+  const hasSecrets = !!(
+    row.secrets_ciphertext &&
+    row.secrets_iv &&
+    row.secrets_tag
+  );
+  let secrets_json: Record<string, unknown> | null = null;
+  if (opts.includeSecrets && hasSecrets) {
+    try {
+      secrets_json = decryptJsonSecrets(
+        Buffer.isBuffer(row.secrets_ciphertext)
+          ? row.secrets_ciphertext
+          : Buffer.from(row.secrets_ciphertext as any),
+        String(row.secrets_iv),
+        String(row.secrets_tag),
+      );
+    } catch (e) {
+      console.error("[info-request:decrypt]", (e as Error)?.message);
+    }
+  }
+  return {
+    id: row.id,
+    case_id: row.case_id,
+    client_id: row.client_id,
+    created_by_admin_id: row.created_by_admin_id,
+    preset_key: row.preset_key,
+    title_en: row.title_en,
+    title_es: row.title_es,
+    message_en: row.message_en,
+    message_es: row.message_es,
+    fields_json: parseInfoFieldsJson(row.fields_json),
+    status: row.status,
+    due_at: row.due_at,
+    response_json: parseInfoResponseJson(row.response_json),
+    has_secrets: hasSecrets,
+    secrets_json,
+    client_consented_at: row.client_consented_at,
+    submitted_at: row.submitted_at,
+    reviewed_at: row.reviewed_at,
+    reviewed_by_admin_id: row.reviewed_by_admin_id,
+    rejection_reason: row.rejection_reason,
+    case_number: row.case_number ?? null,
+    files: opts.files ?? [],
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** Create a client info request (portal + email + SMS to the client). Shared by the CRM route and the MCP. */
+async function createInfoRequestCore(caseIdIn: number, adminId: number, bodyIn: unknown): Promise<{ status: number; body: any }> {
+      const caseId = Number(caseIdIn);
+      if (!caseId || isNaN(caseId))
+        return { status: 400, body: { error: "Invalid case id" } };
+
+      const {
+        preset_key,
+        title_en,
+        title_es,
+        message_en,
+        message_es,
+        fields_json,
+        due_at,
+      } = (bodyIn || {}) as Record<string, any>;
+
+      const createErr = validateCreateInfoRequestPayload({
+        title_en,
+        title_es,
+        fields_json,
+      });
+      if (createErr) return { status: 400, body: { error: createErr.message } };
+
+      const [caseRows] = await pool.query<RowDataPacket[]>(
+        `SELECT cr.id, cr.client_id, cr.case_number,
+                c.first_name, c.email, c.phone, c.preferred_language
+         FROM credit_repair_cases cr
+         JOIN clients c ON c.id = cr.client_id
+         WHERE cr.id = ? LIMIT 1`,
+        [caseId],
+      );
+      if (!caseRows[0])
+        return { status: 404, body: { error: "Case not found" } };
+      const kase = caseRows[0];
+
+      const [ins] = await pool.query<ResultSetHeader>(
+        `INSERT INTO client_info_requests
+          (case_id, client_id, created_by_admin_id, preset_key,
+           title_en, title_es, message_en, message_es, fields_json, due_at, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
+        [
+          caseId,
+          kase.client_id,
+          adminId,
+          preset_key || null,
+          String(title_en).trim(),
+          String(title_es).trim(),
+          message_en?.trim() || null,
+          message_es?.trim() || null,
+          JSON.stringify(fields_json),
+          due_at || null,
+        ],
+      );
+
+      const requestId = ins.insertId;
+      const portalUrl = `${APP_URL}/portal/requests`;
+      const lang = (kase.preferred_language as string) || "en";
+      const { title } = localizeInfoRequestCopy(
+        {
+          title_en: String(title_en).trim(),
+          title_es: String(title_es).trim(),
+        },
+        lang,
+      );
+      const emailTpl = tplInfoRequestCreated({
+        firstName: String(kase.first_name || "there"),
+        title,
+        portalUrl,
+        lang,
+      });
+      sendEmail({
+        to: String(kase.email),
+        subject: emailTpl.subject,
+        html: emailTpl.html,
+      }).catch((e) => console.error("[info-request:email]", e?.message));
+
+      if (kase.phone) {
+        const smsBody =
+          lang === "es"
+            ? `Optimum Credit: necesitamos información adicional (${title}). Completa en: ${portalUrl}`
+            : `Optimum Credit: we need additional information (${title}). Complete at: ${portalUrl}`;
+        sendClientSmsFromAdmin({
+          adminId: adminId,
+          to: String(kase.phone),
+          body: smsBody,
+        }).catch((e) => console.error("[info-request:sms]", e?.message));
+      }
+
+      const [created] = await pool.query<RowDataPacket[]>(
+        `SELECT r.*, cr.case_number FROM client_info_requests r
+         JOIN credit_repair_cases cr ON cr.id = r.case_id
+         WHERE r.id = ? LIMIT 1`,
+        [requestId],
+      );
+      return { status: 201, body: { request: mapInfoRequestRow(created[0], { files: [] }) } };
+}
+
 // ── CRC round import (Dec 3, 2026) ───────────────────────────────────────────
 // 137 clients showed a different round in OFG than in CRC (most stuck at Round 5 since the
 // GoHighLevel move). Staff upload a CSV (email, phone, round, start_date) → preview → apply.
@@ -41290,6 +41751,258 @@ export async function setRoundCompleted(opts: {
     [opts.adminId, opts.clientId, JSON.stringify({ round, completed_on: completedOn, from: preview.from_stage, to: toStage, max_rounds: { from: currentMax, to: neededMax }, schedule: after, via: opts.via })],
   );
   return { ok: true, applied: true, preview };
+}
+
+// ── Support tickets, info requests, labels, onboarding tasks for the MCP (Dec 4, 2026) ──
+async function mcpSupportTool(name: string, args: Record<string, unknown>, adminId: number): Promise<AdminAiToolResult> {
+  const limit = Math.min(100, Math.max(1, Number(args.limit) || 50));
+  const gate = () => adminAiWriteConfirmed(args);
+  const clientName = (r: RowDataPacket) => `${r.first_name || ""} ${r.last_name || ""}`.trim();
+
+  if (name === "list_support_tickets") {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const st = String(args.status || "");
+    if (!st) where.push("t.status NOT IN ('resolved','closed')");
+    else if (st !== "all") {
+      where.push("t.status = ?");
+      params.push(st);
+    }
+    if (Number(args.client_id) > 0) {
+      where.push("t.client_id = ?");
+      params.push(Number(args.client_id));
+    }
+    const q = String(args.q || "").trim().slice(0, 120);
+    if (q) {
+      const like = likeContains(q);
+      where.push("(t.subject LIKE ? ESCAPE '!' OR c.first_name LIKE ? ESCAPE '!' OR c.last_name LIKE ? ESCAPE '!' OR c.email LIKE ? ESCAPE '!')");
+      params.push(like, like, like, like);
+    }
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT t.id, t.subject, t.status, t.priority, t.category, t.created_at, t.updated_at, c.id client_id, c.first_name, c.last_name,
+              (SELECT COUNT(*) FROM support_ticket_replies r WHERE r.ticket_id = t.id) replies
+       FROM support_tickets t JOIN clients c ON c.id = t.client_id
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY t.created_at DESC LIMIT ?`,
+      [...params, limit],
+    );
+    return {
+      ok: true,
+      data: {
+        count: rows.length,
+        tickets: rows.map((r) => ({ ticket_id: Number(r.id), subject: r.subject, status: r.status, priority: r.priority, category: r.category, client_id: Number(r.client_id), client: clientName(r), replies: Number(r.replies), created_at: r.created_at, updated_at: r.updated_at })),
+      },
+    };
+  }
+
+  const ticketId = Number(args.ticket_id) || 0;
+  const loadTicket = async () => {
+    const [[t]] = await pool.query<RowDataPacket[]>(
+      `SELECT t.*, c.first_name, c.last_name FROM support_tickets t JOIN clients c ON c.id = t.client_id WHERE t.id = ? LIMIT 1`,
+      [ticketId],
+    );
+    return t;
+  };
+  if (name === "get_support_ticket") {
+    const t = await loadTicket();
+    if (!t) return { ok: false, error: "not_found", message: "Ticket not found (list_support_tickets)" };
+    const [replies] = await pool.query<RowDataPacket[]>(
+      `SELECT r.id, r.author_type, r.body, r.is_internal_note, r.created_at, CONCAT(a.first_name, ' ', a.last_name) staff
+       FROM support_ticket_replies r LEFT JOIN admins a ON a.id = r.author_admin_id WHERE r.ticket_id = ? ORDER BY r.id`,
+      [ticketId],
+    );
+    return {
+      ok: true,
+      data: {
+        ticket_id: Number(t.id), subject: t.subject, body: t.body, status: t.status, priority: t.priority, category: t.category,
+        client_id: Number(t.client_id), client: clientName(t), created_at: t.created_at,
+        replies: replies.map((r) => ({ from: r.author_type, staff: r.staff ? String(r.staff).trim() : null, internal_note: !!r.is_internal_note, body: r.body, at: r.created_at })),
+      },
+    };
+  }
+  if (name === "reply_support_ticket" || name === "set_support_ticket_status") {
+    const t = await loadTicket();
+    if (!t) return { ok: false, error: "not_found", message: "Ticket not found (list_support_tickets)" };
+    if (name === "reply_support_ticket") {
+      const body = decodeLiteralUnicodeEscapes(String(args.body || "")).trim();
+      if (!body) return { ok: false, error: "invalid_args", message: "body is required" };
+      if (body.length > 10000) return { ok: false, error: "invalid_args", message: "body is too long (max 10,000 characters)" };
+      const internal = args.internal_note === true;
+      const preview = { ticket_id: ticketId, client: clientName(t), subject: t.subject, body, visible_to_client: !internal, new_status: "in_progress" };
+      const g = gate();
+      if (!g.ok) return { ok: true, dry_run: true, preview, message: (g as { message?: string }).message };
+      const [r] = await pool.query<ResultSetHeader>(
+        `INSERT INTO support_ticket_replies (ticket_id, author_type, author_admin_id, body, is_internal_note) VALUES (?, 'admin', ?, ?, ?)`,
+        [ticketId, adminId, body, internal ? 1 : 0],
+      );
+      await pool.query(`UPDATE support_tickets SET status = 'in_progress', updated_at = NOW() WHERE id = ?`, [ticketId]);
+      return { ok: true, data: { ...preview, reply_id: r.insertId, sent: true } };
+    }
+    const status = String(args.status || "");
+    if (!["open", "in_progress", "waiting_client", "resolved", "closed"].includes(status)) {
+      return { ok: false, error: "invalid_args", message: "status must be open, in_progress, waiting_client, resolved or closed" };
+    }
+    const preview = { ticket_id: ticketId, client: clientName(t), subject: t.subject, from: t.status, to: status };
+    const g = gate();
+    if (!g.ok) return { ok: true, dry_run: true, preview, message: (g as { message?: string }).message };
+    await pool.query(
+      `UPDATE support_tickets SET status = ?, resolved_at = CASE WHEN ? IN ('resolved','closed') THEN NOW() ELSE NULL END WHERE id = ?`,
+      [status, status, ticketId],
+    );
+    return { ok: true, data: { ...preview, updated: true } };
+  }
+
+  if (name === "list_info_requests") {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    const st = String(args.status || "");
+    if (!st) where.push("r.status IN ('open','submitted')");
+    else if (st !== "all") {
+      where.push("r.status = ?");
+      params.push(st);
+    }
+    if (Number(args.client_id) > 0) {
+      where.push("r.client_id = ?");
+      params.push(Number(args.client_id));
+    }
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT r.id, r.client_id, r.preset_key, r.title_en, r.status, r.due_at, r.created_at, r.submitted_at, r.rejection_reason, c.first_name, c.last_name
+       FROM client_info_requests r JOIN clients c ON c.id = r.client_id
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY r.created_at DESC LIMIT ?`,
+      [...params, limit],
+    );
+    return {
+      ok: true,
+      data: {
+        count: rows.length,
+        requests: rows.map((r) => ({ request_id: Number(r.id), client_id: Number(r.client_id), client: clientName(r), type: r.preset_key, title: r.title_en, status: r.status, due_at: r.due_at, created_at: r.created_at, submitted_at: r.submitted_at, rejection_reason: r.rejection_reason })),
+      },
+    };
+  }
+  if (name === "create_info_request") {
+    const clientId = Number(args.client_id) || 0;
+    const preset = String(args.preset_key || "");
+    if (!["smart_credit", "payment_card", "payment_billing", "custom"].includes(preset)) {
+      return { ok: false, error: "invalid_args", message: "preset_key must be smart_credit, payment_card, payment_billing or custom" };
+    }
+    const caseId = clientId ? await resolveActiveCaseId(pool, clientId) : null;
+    if (!caseId) return { ok: false, error: "not_found", message: "Client not found or has no active case" };
+    const defaults = defaultInfoRequestTitles(preset as InfoRequestPresetKey);
+    const body = {
+      preset_key: preset,
+      title_en: String(args.title_en || defaults.title_en),
+      title_es: String(args.title_es || defaults.title_es),
+      message_en: String(args.message_en || defaults.message_en),
+      message_es: String(args.message_es || defaults.message_es),
+      fields_json: preset === "custom" ? args.fields : buildInfoRequestPresetFields(preset as InfoRequestPresetKey),
+      due_at: args.due_at ? String(args.due_at) : null,
+    };
+    const err = validateCreateInfoRequestPayload({ title_en: body.title_en, title_es: body.title_es, fields_json: body.fields_json });
+    if (err) return { ok: false, error: "invalid_args", message: err.message };
+    const [[c]] = await pool.query<RowDataPacket[]>(`SELECT first_name, last_name, email, phone FROM clients WHERE id = ?`, [clientId]);
+    const preview = { client: clientName(c), title: body.title_en, message: body.message_en, fields: (body.fields_json as Array<{ label_en?: string }>).map((f) => f.label_en), due_at: body.due_at, notifies: { email: !!c?.email, sms: !!c?.phone } };
+    const g = gate();
+    if (!g.ok) return { ok: true, dry_run: true, preview, message: (g as { message?: string }).message };
+    const out = await createInfoRequestCore(caseId, adminId, body);
+    return out.status === 201
+      ? { ok: true, data: { created: true, request_id: Number(out.body.request?.id), ...preview } }
+      : { ok: false, error: "failed", message: String(out.body?.error || "Could not create the request") };
+  }
+  if (name === "review_info_request") {
+    const id = Number(args.request_id) || 0;
+    const decision = String(args.decision || "");
+    const [[r]] = await pool.query<RowDataPacket[]>(
+      `SELECT r.id, r.status, r.title_en, c.first_name, c.last_name FROM client_info_requests r JOIN clients c ON c.id = r.client_id WHERE r.id = ? LIMIT 1`,
+      [id],
+    );
+    if (!r) return { ok: false, error: "not_found", message: "Request not found (list_info_requests)" };
+    const preview = { request_id: id, client: clientName(r), title: r.title_en, current_status: r.status, decision, rejection_reason: args.rejection_reason ?? null };
+    const g = gate();
+    if (!g.ok) return { ok: true, dry_run: true, preview, message: (g as { message?: string }).message };
+    const out = await reviewInfoRequestCore(id, adminId, { status: decision, rejection_reason: args.rejection_reason });
+    return out.status === 200 ? { ok: true, data: { ...preview, reviewed: true } } : { ok: false, error: "failed", message: String(out.body?.error || "Could not review") };
+  }
+
+  if (name === "list_labels") {
+    const [rows] = await pool.query<RowDataPacket[]>(`SELECT slug, name_en, name_es, layer FROM labels ORDER BY layer, sort_order, id`);
+    return { ok: true, data: { labels: rows.map((l) => ({ slug: l.slug, name_en: l.name_en, name_es: l.name_es, layer: l.layer })) } };
+  }
+  if (name === "set_client_labels") {
+    const clientId = Number(args.client_id) || 0;
+    const clean = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean) : []);
+    const add = clean(args.add);
+    const remove = clean(args.remove);
+    if (!add.length && !remove.length) return { ok: false, error: "invalid_args", message: "add and/or remove label slugs are required" };
+    const [[c]] = await pool.query<RowDataPacket[]>(`SELECT id, first_name, last_name FROM clients WHERE id = ? LIMIT 1`, [clientId]);
+    if (!c) return { ok: false, error: "not_found", message: "Client not found" };
+    const [known] = await pool.query<RowDataPacket[]>(`SELECT id, slug FROM labels WHERE slug IN (?)`, [[...add, ...remove]]);
+    const knownSlugs = new Set(known.map((l) => String(l.slug)));
+    const unknown = [...add, ...remove].filter((x) => !knownSlugs.has(x));
+    if (unknown.length) return { ok: false, error: "invalid_args", message: `Unknown label slug(s): ${unknown.join(", ")} (see list_labels)` };
+    const current = (await getClientLabels(clientId)).map((l) => l.slug);
+    const preview = { client: clientName(c), current, add, remove };
+    const g = gate();
+    if (!g.ok) return { ok: true, dry_run: true, preview, message: (g as { message?: string }).message };
+    if (add.length) await attachLabelsBySlug(clientId, add);
+    if (remove.length) {
+      const ids = known.filter((l) => remove.includes(String(l.slug))).map((l) => Number(l.id));
+      if (ids.length) await pool.query(`DELETE FROM client_labels WHERE client_id = ? AND label_id IN (?)`, [clientId, ids]);
+    }
+    return { ok: true, data: { client: preview.client, labels: (await getClientLabels(clientId)).map((l) => l.slug) } };
+  }
+
+  // list_client_onboarding_tasks
+  const clientId = Number(args.client_id) || 0;
+  const caseId = clientId ? await resolvePrimaryActiveCaseId(pool, clientId) : null;
+  if (!caseId) return { ok: false, error: "not_found", message: "Client not found or has no active case" };
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT t.slug, t.title_en, t.is_required, c.status, c.completed_at, c.admin_review_status, c.admin_notes
+     FROM onboarding_task_templates t
+     LEFT JOIN client_task_completions c ON c.task_template_id = t.id AND c.case_id = ?
+     WHERE t.is_active = 1 ORDER BY t.sort_order, t.id`,
+    [caseId],
+  );
+  const tasks = rows.map((r) => ({ task: r.slug, title: r.title_en, required: !!r.is_required, status: r.status ?? "pending", completed_at: r.completed_at ?? null, review: r.admin_review_status ?? null, staff_notes: r.admin_notes ?? null }));
+  return { ok: true, data: { case_id: caseId, done: tasks.filter((t) => t.status === "completed").length, total: tasks.length, tasks } };
+}
+
+// ── Round schedule for the MCP (Dec 4, 2026) ─────────────────────────────────
+
+export type ClientRoundScheduleSummary = {
+  case_id: number;
+  max_rounds: number;
+  dates: Record<string, string>;
+  next_round_end: { round: number; date: string; days_left: number } | null;
+  last_round_end: { round: number; date: string } | null;
+};
+
+/** Rounds 1–24 end dates for each case (columns 1–5 + extended_dates_json) and the next one due. */
+export async function loadRoundSchedulesForCases(caseIds: number[], todayYmd = new Date().toISOString().slice(0, 10)) {
+  const out = new Map<number, ClientRoundScheduleSummary>();
+  const ids = [...new Set(caseIds.filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return out;
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT s.case_id, c.max_rounds, s.round_1_date, s.round_2_date, s.round_3_date, s.round_4_date, s.round_5_date, s.extended_dates_json
+     FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE s.case_id IN (?)`,
+    [ids],
+  );
+  const today = Date.parse(`${todayYmd}T00:00:00Z`);
+  for (const r of rows) {
+    const dates: Record<string, string> = {};
+    for (let k = 1; k <= 5; k++) if (r[`round_${k}_date`]) dates[String(k)] = mysqlDateToYmd(r[`round_${k}_date`]);
+    const ext = parseWizardJsonField<Record<string, string>>(r.extended_dates_json as any) ?? {};
+    for (const [k, v] of Object.entries(ext)) if (/^\d+$/.test(k) && /^\d{4}-\d{2}-\d{2}/.test(String(v))) dates[k] = String(v).slice(0, 10);
+    const ordered = Object.entries(dates).map(([k, v]) => ({ round: Number(k), date: v })).sort((a, b) => a.round - b.round);
+    const next = ordered.find((x) => Date.parse(`${x.date}T00:00:00Z`) >= today) ?? null;
+    const last = [...ordered].reverse().find((x) => Date.parse(`${x.date}T00:00:00Z`) < today) ?? null;
+    out.set(Number(r.case_id), {
+      case_id: Number(r.case_id),
+      max_rounds: clampMaxRounds(r.max_rounds),
+      dates,
+      next_round_end: next ? { ...next, days_left: Math.round((Date.parse(`${next.date}T00:00:00Z`) - today) / 86_400_000) } : null,
+      last_round_end: last,
+    });
+  }
+  return out;
 }
 
 // ── CRC blocked clients + 35-day stall (Dec 2, 2026) ─────────────────────────
@@ -82630,56 +83343,6 @@ function buildApp() {
     return rows;
   }
 
-  function mapInfoRequestRow(
-    row: RowDataPacket,
-    opts: { includeSecrets?: boolean; files?: RowDataPacket[] } = {},
-  ) {
-    const hasSecrets = !!(
-      row.secrets_ciphertext &&
-      row.secrets_iv &&
-      row.secrets_tag
-    );
-    let secrets_json: Record<string, unknown> | null = null;
-    if (opts.includeSecrets && hasSecrets) {
-      try {
-        secrets_json = decryptJsonSecrets(
-          Buffer.isBuffer(row.secrets_ciphertext)
-            ? row.secrets_ciphertext
-            : Buffer.from(row.secrets_ciphertext as any),
-          String(row.secrets_iv),
-          String(row.secrets_tag),
-        );
-      } catch (e) {
-        console.error("[info-request:decrypt]", (e as Error)?.message);
-      }
-    }
-    return {
-      id: row.id,
-      case_id: row.case_id,
-      client_id: row.client_id,
-      created_by_admin_id: row.created_by_admin_id,
-      preset_key: row.preset_key,
-      title_en: row.title_en,
-      title_es: row.title_es,
-      message_en: row.message_en,
-      message_es: row.message_es,
-      fields_json: parseInfoFieldsJson(row.fields_json),
-      status: row.status,
-      due_at: row.due_at,
-      response_json: parseInfoResponseJson(row.response_json),
-      has_secrets: hasSecrets,
-      secrets_json,
-      client_consented_at: row.client_consented_at,
-      submitted_at: row.submitted_at,
-      reviewed_at: row.reviewed_at,
-      reviewed_by_admin_id: row.reviewed_by_admin_id,
-      rejection_reason: row.rejection_reason,
-      case_number: row.case_number ?? null,
-      files: opts.files ?? [],
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-    };
-  }
 
   // Admin: list info requests for a case
   app.get(
@@ -82712,102 +83375,9 @@ function buildApp() {
     "/api/admin/cases/:caseId/info-requests",
     requireAdmin,
     denyAffiliateAccess,
-    async (req: AuthedRequest, res) => {
-      const caseId = Number(req.params.caseId);
-      if (!caseId || isNaN(caseId))
-        return res.status(400).json({ error: "Invalid case id" });
-
-      const {
-        preset_key,
-        title_en,
-        title_es,
-        message_en,
-        message_es,
-        fields_json,
-        due_at,
-      } = req.body || {};
-
-      const createErr = validateCreateInfoRequestPayload({
-        title_en,
-        title_es,
-        fields_json,
-      });
-      if (createErr) return res.status(400).json({ error: createErr.message });
-
-      const [caseRows] = await pool.query<RowDataPacket[]>(
-        `SELECT cr.id, cr.client_id, cr.case_number,
-                c.first_name, c.email, c.phone, c.preferred_language
-         FROM credit_repair_cases cr
-         JOIN clients c ON c.id = cr.client_id
-         WHERE cr.id = ? LIMIT 1`,
-        [caseId],
-      );
-      if (!caseRows[0])
-        return res.status(404).json({ error: "Case not found" });
-      const kase = caseRows[0];
-
-      const [ins] = await pool.query<ResultSetHeader>(
-        `INSERT INTO client_info_requests
-          (case_id, client_id, created_by_admin_id, preset_key,
-           title_en, title_es, message_en, message_es, fields_json, due_at, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')`,
-        [
-          caseId,
-          kase.client_id,
-          req.auth!.id,
-          preset_key || null,
-          String(title_en).trim(),
-          String(title_es).trim(),
-          message_en?.trim() || null,
-          message_es?.trim() || null,
-          JSON.stringify(fields_json),
-          due_at || null,
-        ],
-      );
-
-      const requestId = ins.insertId;
-      const portalUrl = `${APP_URL}/portal/requests`;
-      const lang = (kase.preferred_language as string) || "en";
-      const { title } = localizeInfoRequestCopy(
-        {
-          title_en: String(title_en).trim(),
-          title_es: String(title_es).trim(),
-        },
-        lang,
-      );
-      const emailTpl = tplInfoRequestCreated({
-        firstName: String(kase.first_name || "there"),
-        title,
-        portalUrl,
-        lang,
-      });
-      sendEmail({
-        to: String(kase.email),
-        subject: emailTpl.subject,
-        html: emailTpl.html,
-      }).catch((e) => console.error("[info-request:email]", e?.message));
-
-      if (kase.phone) {
-        const smsBody =
-          lang === "es"
-            ? `Optimum Credit: necesitamos información adicional (${title}). Completa en: ${portalUrl}`
-            : `Optimum Credit: we need additional information (${title}). Complete at: ${portalUrl}`;
-        sendClientSmsFromAdmin({
-          adminId: req.auth!.id,
-          to: String(kase.phone),
-          body: smsBody,
-        }).catch((e) => console.error("[info-request:sms]", e?.message));
-      }
-
-      const [created] = await pool.query<RowDataPacket[]>(
-        `SELECT r.*, cr.case_number FROM client_info_requests r
-         JOIN credit_repair_cases cr ON cr.id = r.case_id
-         WHERE r.id = ? LIMIT 1`,
-        [requestId],
-      );
-      res.status(201).json({
-        request: mapInfoRequestRow(created[0], { files: [] }),
-      });
+    async (req: AuthedRequest, res) =>  {
+      const out = await createInfoRequestCore(Number(req.params.caseId), Number(req.auth!.id), req.body);
+      res.status(out.status).json(out.body);
     },
   );
 
@@ -82860,90 +83430,8 @@ function buildApp() {
     "/api/admin/info-requests/:id/review",
     requireAdmin,
     async (req: AuthedRequest, res) => {
-      const id = Number(req.params.id);
-      if (!id || isNaN(id))
-        return res.status(400).json({ error: "Invalid id" });
-      const { status, rejection_reason } = req.body || {};
-      if (!["approved", "rejected"].includes(status))
-        return res
-          .status(400)
-          .json({ error: "status must be approved or rejected" });
-      if (status === "rejected" && !String(rejection_reason || "").trim())
-        return res.status(400).json({ error: "rejection_reason required" });
-
-      const [rows] = await pool.query<RowDataPacket[]>(
-        `SELECT r.*, c.first_name, c.email, c.phone, c.preferred_language
-         FROM client_info_requests r
-         JOIN clients c ON c.id = r.client_id
-         WHERE r.id = ? LIMIT 1`,
-        [id],
-      );
-      if (!rows[0]) return res.status(404).json({ error: "Not found" });
-      if (!canAdminReviewInfoRequest(String(rows[0].status)))
-        return res
-          .status(422)
-          .json({ error: "Only submitted requests can be reviewed" });
-
-      await pool.query(
-        `UPDATE client_info_requests
-         SET status = ?, rejection_reason = ?, reviewed_at = NOW(), reviewed_by_admin_id = ?
-         WHERE id = ?`,
-        [
-          status,
-          status === "rejected" ? String(rejection_reason).trim() : null,
-          req.auth!.id,
-          id,
-        ],
-      );
-
-      // On Smart Credit approval, stamp connected_at
-      if (status === "approved" && rows[0].preset_key === "smart_credit") {
-        await pool.query(
-          `UPDATE clients SET smart_credit_connected_at = COALESCE(smart_credit_connected_at, NOW()) WHERE id = ?`,
-          [rows[0].client_id],
-        );
-      }
-
-      const lang = (rows[0].preferred_language as string) || "en";
-      const { title } = localizeInfoRequestCopy(
-        {
-          title_en: String(rows[0].title_en),
-          title_es: String(rows[0].title_es),
-        },
-        lang,
-      );
-      const portalUrl = `${APP_URL}/portal/requests`;
-      const emailTpl = tplInfoRequestReviewed({
-        firstName: String(rows[0].first_name || "there"),
-        title,
-        approved: status === "approved",
-        reason: rejection_reason,
-        portalUrl,
-        lang,
-      });
-      sendEmail({
-        to: String(rows[0].email),
-        subject: emailTpl.subject,
-        html: emailTpl.html,
-      }).catch((e) => console.error("[info-request:review:email]", e?.message));
-
-      if (rows[0].phone) {
-        const smsBody =
-          status === "approved"
-            ? lang === "es"
-              ? `Optimum Credit: tu información para "${title}" fue aprobada.`
-              : `Optimum Credit: your information for "${title}" was approved.`
-            : lang === "es"
-              ? `Optimum Credit: vuelve a enviar "${title}". Motivo: ${String(rejection_reason).trim()}. ${portalUrl}`
-              : `Optimum Credit: please resubmit "${title}". Reason: ${String(rejection_reason).trim()}. ${portalUrl}`;
-        sendClientSmsFromAdmin({
-          adminId: req.auth!.id,
-          to: String(rows[0].phone),
-          body: smsBody,
-        }).catch((e) => console.error("[info-request:review:sms]", e?.message));
-      }
-
-      res.json({ ok: true, status });
+      const out = await reviewInfoRequestCore(Number(req.params.id), Number(req.auth!.id), req.body);
+      res.status(out.status).json(out.body);
     },
   );
 
