@@ -11,6 +11,8 @@ import clientCareSettings from "./slices/clientCareSettingsSlice";
 import staffPermissions from "./slices/staffPermissionsSlice";
 import adminTasks from "./slices/adminTasksSlice";
 import reportWizard from "./slices/reportWizardSlice";
+import reportBulk from "./slices/reportBulkSlice";
+import reportExtension from "./slices/reportExtensionSlice";
 import legal from "./slices/legalSlice";
 import infoRequests from "./slices/infoRequestsSlice";
 import bulkImport from "./slices/bulkImportSlice";
@@ -47,6 +49,8 @@ export const store = configureStore({
     staffPermissions,
     adminTasks,
     reportWizard,
+    reportBulk,
+    reportExtension,
     legal,
     infoRequests,
     bulkImport,

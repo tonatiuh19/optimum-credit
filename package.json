@@ -17,7 +17,8 @@
     "audit:reads": "npx tsx scripts/audit-credit-reads.ts",
     "replay:inbound-ai": "npx tsx scripts/replay-inbound-ai.ts",
     "recheck:reads": "npx tsx scripts/recheck-credit-reads.ts",
-    "mcp:admin-ask": "npm --prefix mcp/admin-ask start"
+    "mcp:admin-ask": "npm --prefix mcp/admin-ask start",
+    "build:extension": "npx tsx scripts/build-report-extension.ts"
   },
   "dependencies": {
     "@codemirror/lang-html": "^6.4.11",

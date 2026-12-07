@@ -75,7 +75,7 @@ import type {
   LeadCreditInsightsRow,
   ReferralPartnerLeaderboardResponse,
 } from "../shared/api";
-import type { InfoRequestPresetKey, ReportNarrativeFix } from "../shared/api";
+import type { InfoRequestPresetKey, ReportNarrativeFix, BulkReportCandidate, BulkReportIdentifyResult } from "../shared/api";
 // ============================================================================
 // INLINED HELPERS (Vercel serverless — do NOT runtime-import sibling api/*.ts)
 // Unit tests import from ./progressReportAlerts, ./ofgReportClaudeEnhance,
@@ -35404,6 +35404,51 @@ async function requireAdminAiAccess(
   return requireAdmin(req, res, next);
 }
 
+/** Prefix of Chrome extension tokens ("Send report to OFG"); never a session JWT. */
+const REPORT_EXTENSION_TOKEN_PREFIX = "ofgx_";
+const REPORT_EXTENSION_TOKEN_DAYS = 90;
+const REPORT_EXTENSION_MAX_ACTIVE = 5;
+
+function hashReportExtensionToken(raw: string): string {
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
+
+/**
+ * Report upload routes only: a normal admin session, or a staff member's Chrome extension token
+ * (revocable in Profile, 90 days). The token cannot reach any other route — every other route
+ * uses requireAdmin, which only accepts session JWTs.
+ */
+async function requireAdminOrReportExtension(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  const bearer = extractToken(req);
+  if (!bearer || !bearer.startsWith(REPORT_EXTENSION_TOKEN_PREFIX)) return requireAdmin(req, res, next);
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT t.id, t.admin_id, a.email, a.status, a.role
+     FROM admin_report_extension_tokens t
+     JOIN admins a ON a.id = t.admin_id
+     WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > NOW()
+     LIMIT 1`,
+    [hashReportExtensionToken(bearer)],
+  );
+  const row = rows[0];
+  if (!row || row.status !== "active") {
+    return res.status(401).json({ error: "Extension is not connected — connect it again from your CRM Profile.", code: "extension_token_invalid" });
+  }
+  // Same role rules as a session: underwriters (funding board only) never upload reports, even
+  // with a token minted before their role changed. Affiliates are stopped by denyAffiliateAccess.
+  if (row.role === "underwriter") {
+    return res.status(403).json({ error: "Not available for underwriter accounts", code: "underwriter_scope" });
+  }
+  void pool
+    .query(`UPDATE admin_report_extension_tokens SET last_used_at = NOW() WHERE id = ?`, [row.id])
+    .catch(() => undefined);
+  req.auth = { actor: "admin", id: Number(row.admin_id), email: String(row.email), jti: `report-extension:${row.id}` };
+  return next();
+}
+
 async function requireSuperAdmin(
   req: AuthedRequest,
   res: Response,
@@ -37901,6 +37946,362 @@ async function caseEnrollmentBeforeIncomplete(pool: Pool, caseId: number): Promi
 }
 
 /** Resolve reusable Before PDF for Round N (enrollment baseline or prior After). */
+// ── Bulk report upload: identify client + round for a credit report PDF ────────
+/** Words in report file names that are never part of a client's name. */
+const BULK_REPORT_FILE_STOPWORDS = new Set([
+  "ultra", "4k", "3b", "report", "reports", "credit", "smartcredit", "pdf", "round", "after", "before",
+  "progress", "bureau", "three", "tri", "merge", "copy", "final", "new", "ofg", "scores", "score",
+  "identityiq", "myfreescorenow", "mfsn", "myscoreiq", "privacyguard", "experian", "equifax", "transunion",
+]);
+
+function normalizeNameToken(s: string): string {
+  return String(s || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+}
+
+/** "R3_Jeffrey Carl Lewis_Ultra 4K 3B Report.pdf" → { round: 3, tokens: [jeffrey, carl, lewis] }. */
+function bulkReportFileNameHints(fileName: string): { round: number | null; tokens: string[] } {
+  const base = String(fileName || "").replace(/\.[a-z0-9]+$/i, "");
+  const m = /(?:^|[\s_-])(?:r|round\s*)(\d{1,2})(?=$|[\s_-])/i.exec(base);
+  const round = m ? Number(m[1]) : null;
+  const tokens = base
+    .replace(/(?:^|[\s_-])(?:r|round\s*)\d{1,2}(?=$|[\s_-])/gi, " ")
+    .split(/[\s_\-.,()]+/)
+    .map(normalizeNameToken)
+    .filter((t) => t.length >= 2 && !BULK_REPORT_FILE_STOPWORDS.has(t));
+  return { round: round && round >= 1 && round <= ABSOLUTE_MAX_ROUNDS ? round : null, tokens };
+}
+
+/**
+ * Name zone of a credit report's text: the Personal Information block at the top (SmartCredit,
+ * MyFreeScoreNow header) plus any "Name …" row (tri-bureau tables). Tokens only — matching is
+ * done against real client names, so stray words never create a match on their own.
+ */
+function bulkReportTextHints(text: string): { tokens: Set<string>; zone: string } {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const zoneLines = [
+    ...lines.slice(0, 80),
+    ...lines.filter((l) => /^(name|also known as|formerly known as)\b/i.test(l)).slice(0, 6),
+  ];
+  const zone = zoneLines.join("\n");
+  const tokens = new Set(
+    zone
+      .split(/[\s,\t\-.;:()]+/)
+      .map(normalizeNameToken)
+      .filter((t) => t.length >= 2),
+  );
+  return { tokens, zone };
+}
+
+function levenshteinAtMostOne(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+/** Does `word` appear in `tokens` (one typo allowed for words of 5+ letters)? */
+function nameTokenPresent(word: string, tokens: Iterable<string>): boolean {
+  const w = normalizeNameToken(word);
+  if (w.length < 2) return false;
+  for (const t of tokens) {
+    if (t === w) return true;
+    if (w.length >= 5 && levenshteinAtMostOne(t, w)) return true;
+  }
+  return false;
+}
+
+/** First / last name match of a client against a token set ("Chama Villa" needs every part). */
+function bulkNameMatch(first: string, last: string, tokens: Iterable<string>): { first: boolean; last: boolean } {
+  const list = [...tokens];
+  const firstParts = String(first || "").split(/[\s-]+/).filter(Boolean);
+  const lastParts = String(last || "").split(/[\s-]+/).filter((p) => normalizeNameToken(p).length >= 2);
+  return {
+    first: firstParts.length > 0 && nameTokenPresent(firstParts[0], list),
+    // Two-word last names: SmartCredit sometimes prints them joined ("CHAMAVILLA").
+    // The final word decides ("Carl Lewis" vs "JEFFREY C LEWIS" — a middle name stored as last name).
+    last:
+      lastParts.length > 0 &&
+      (nameTokenPresent(lastParts[lastParts.length - 1], list) ||
+        nameTokenPresent(lastParts.join(""), list)),
+  };
+}
+
+/**
+ * Score one client against a report: PDF name (strongest), file name, ZIP and birth year.
+ * "Sure" needs the full name in the PDF (or in the file name plus a ZIP / birth-year match).
+ */
+function scoreBulkReportCandidate(
+  client: { first_name: string; last_name: string; zip?: string | null; date_of_birth?: string | Date | null },
+  pdf: { tokens: Set<string>; zone: string; fullText: string },
+  file: { tokens: string[] },
+): { score: number; reasons: string[]; strong: boolean } {
+  const reasons: string[] = [];
+  let score = 0;
+  const inPdf = bulkNameMatch(client.first_name, client.last_name, pdf.tokens);
+  const inFile = bulkNameMatch(client.first_name, client.last_name, file.tokens);
+  if (inPdf.first && inPdf.last) {
+    score += 60;
+    reasons.push("name_in_pdf");
+  } else if (inPdf.last) {
+    score += 20;
+    reasons.push("last_name_in_pdf");
+  }
+  if (inFile.first && inFile.last) {
+    score += 30;
+    reasons.push("name_in_file");
+  } else if (inFile.last || inFile.first) {
+    score += 8;
+    reasons.push("partial_name_in_file");
+  }
+  const zip = String(client.zip || "").slice(0, 5);
+  let corroborated = false;
+  if (/^\d{5}$/.test(zip) && new RegExp(`\\b${zip}\\b`).test(pdf.fullText.slice(0, 20000))) {
+    score += 15;
+    reasons.push("zip");
+    corroborated = true;
+  }
+  const dob = client.date_of_birth ? new Date(client.date_of_birth as string) : null;
+  const year = dob && !isNaN(dob.getTime()) ? String(dob.getUTCFullYear()) : "";
+  if (year && new RegExp(`\\b${year}\\b`).test(pdf.zone)) {
+    score += 10;
+    reasons.push("birth_year");
+    corroborated = true;
+  }
+  const strong = (inPdf.first && inPdf.last) || (inFile.first && inFile.last && corroborated);
+  return { score: Math.min(100, score), reasons, strong };
+}
+
+const BULK_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** "12/03/2026" | "2026-12-03" | "December 3, 2026" → "2026-12-03" (null when not a valid date). */
+function bulkDateToIso(raw: string): string | null {
+  const v = String(raw || "").trim();
+  let y = 0;
+  let m = 0;
+  let d = 0;
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  const long = /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(v);
+  if (us) [m, d, y] = [Number(us[1]), Number(us[2]), Number(us[3])];
+  else if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (long) {
+    const idx = BULK_MONTHS.findIndex((mm) => mm.startsWith(long[1].toLowerCase().slice(0, 3)));
+    if (idx < 0) return null;
+    [y, m, d] = [Number(long[3]), idx + 1, Number(long[2])];
+  } else return null;
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/**
+ * Report date for bulk upload: the parser's date (SmartCredit), else a "Report Date …" row
+ * (MyFreeScoreNow / Equifax 3B: "Report Date September 16, 2026"), else a date in the header.
+ */
+function bulkReportDateIso(parsed: string | null, text: string): string | null {
+  const fromParser = parsed ? bulkDateToIso(parsed) : null;
+  if (fromParser) return fromParser;
+  const DATE = String.raw`(\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const l of lines.slice(0, 250)) {
+    const m = new RegExp(`report\\s*date[:\\s]+${DATE}`, "i").exec(l);
+    const iso = m ? bulkDateToIso(m[1]) : null;
+    if (iso) return iso;
+  }
+  for (const l of lines.slice(0, 10)) {
+    const m = new RegExp(`^${DATE}$`).exec(l);
+    const iso = m ? bulkDateToIso(m[1]) : null;
+    if (iso) return iso;
+  }
+  return null;
+}
+
+/**
+ * Identify which client and round a credit report PDF belongs to. Read-only: stores nothing,
+ * so a wrong guess costs nothing. Uses the same round rules as the report wizard.
+ */
+async function identifyBulkReportPdf(
+  db: Pool,
+  file: { buffer: Buffer; originalname: string },
+  opts: { clientId?: number | null; roundNumber?: number | null } = {},
+): Promise<BulkReportIdentifyResult> {
+  const forcedClientId = Number(opts.clientId) > 0 ? Number(opts.clientId) : 0;
+  // Staff override when the file name carries the wrong round ("Use Round N").
+  const forcedRound = Number(opts.roundNumber) >= 1 && Number(opts.roundNumber) <= ABSOLUTE_MAX_ROUNDS ? Number(opts.roundNumber) : 0;
+  const sha256 = crypto.createHash("sha256").update(file.buffer).digest("hex");
+  let text = "";
+  try {
+    const pdfParse = await loadPdfParse();
+    text = String((await pdfParse(file.buffer))?.text || "");
+  } catch {
+    /* image-only PDF: the file name still identifies it */
+  }
+  const skel = text ? parseCreditFile(text) : null;
+  const reportDateIso = bulkReportDateIso(skel?.reportDate ?? null, text);
+  const incomplete = skel ? incompleteSmartCreditPrint({ accounts: skel.accounts }, skel) : null;
+  const fileHints = bulkReportFileNameHints(file.originalname);
+  const textHints = bulkReportTextHints(text);
+
+  const [dupRows] = await db.query<RowDataPacket[]>(
+    `SELECT e.client_id, e.report_wizard_session_id, s.round_number, CONCAT(c.first_name, ' ', c.last_name) AS name
+     FROM credit_file_extractions e
+     LEFT JOIN report_wizard_sessions s ON s.id = e.report_wizard_session_id
+     LEFT JOIN clients c ON c.id = e.client_id
+     WHERE e.file_sha256 = ? AND e.purpose IN ('progress_after', 'progress_before')
+     ORDER BY e.id DESC LIMIT 1`,
+    [sha256],
+  );
+  const dup = dupRows[0];
+
+  // Candidate clients: any first / last name word seen in the PDF name zone or the file name.
+  const searchTokens = [...new Set([...textHints.tokens, ...fileHints.tokens])]
+    .filter((t) => t.length >= 3)
+    .slice(0, 400);
+  let candidateRows: RowDataPacket[] = [];
+  if (searchTokens.length || forcedClientId) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      `SELECT c.id AS client_id, c.first_name, c.last_name, c.zip, c.date_of_birth, c.preferred_language,
+              cr.id AS case_id, cr.pipeline_stage, cr.max_rounds, cr.report_compare_mode
+       FROM clients c
+       JOIN credit_repair_cases cr ON cr.client_id = c.id AND cr.status = 'active'
+       WHERE c.id = ?
+          OR LOWER(SUBSTRING_INDEX(TRIM(c.first_name), ' ', 1)) IN (?)
+          OR LOWER(SUBSTRING_INDEX(TRIM(c.last_name), ' ', -1)) IN (?)
+          OR LOWER(SUBSTRING_INDEX(TRIM(c.last_name), ' ', 1)) IN (?)
+       ORDER BY (c.id = ?) DESC, cr.created_at DESC
+       LIMIT 300`,
+      [forcedClientId, ...Array(3).fill(searchTokens.length ? searchTokens : ["\u0000"]), forcedClientId],
+    );
+    // Latest active case per client (same rule as the rest of the CRM).
+    const seen = new Set<number>();
+    candidateRows = rows.filter((r) => !seen.has(Number(r.client_id)) && !!seen.add(Number(r.client_id)));
+  }
+
+  const scored = candidateRows
+    .map((r) => ({
+      row: r,
+      ...scoreBulkReportCandidate(
+        { first_name: r.first_name, last_name: r.last_name, zip: r.zip, date_of_birth: r.date_of_birth },
+        { tokens: textHints.tokens, zone: textHints.zone, fullText: text },
+        fileHints,
+      ),
+    }))
+    // A client staff picked by hand is always listed first, whatever the score.
+    .map((c) => (Number(c.row.client_id) === forcedClientId ? { ...c, reasons: ["picked_by_staff", ...c.reasons] } : c))
+    .filter((c) => c.score >= 20 || Number(c.row.client_id) === forcedClientId)
+    .sort((a, b) => Number(Number(b.row.client_id) === forcedClientId) - Number(Number(a.row.client_id) === forcedClientId) || b.score - a.score)
+    .slice(0, 4);
+
+  const candidates: BulkReportCandidate[] = [];
+  for (const c of scored) {
+    const r = c.row;
+    const clientId = Number(r.client_id);
+    const caseId = Number(r.case_id);
+    const maxRounds = clampMaxRounds(r.max_rounds);
+    const stage = String(r.pipeline_stage || "");
+    const highest = await highestPublishedRoundForClient(db, clientId);
+    const expected = expectedReportRoundForStage(stage, maxRounds, highest);
+    const warnings: string[] = [];
+    let round = forcedRound || fileHints.round || expected || highest + 1;
+    if (!forcedRound && fileHints.round && expected && fileHints.round !== expected) {
+      warnings.push(`File name says Round ${fileHints.round}; the client's next report is Round ${expected}.`);
+    }
+    round = Math.max(1, Math.min(round, maxRounds));
+    const alreadyPublished = await hasPublishedWizardRound(db, clientId, round);
+    let blocker = validatePublishRound({
+      roundNumber: round,
+      pipelineStage: stage,
+      maxRounds,
+      highestPublished: highest,
+      hasExistingReport: alreadyPublished,
+    });
+    const ctx = await resolveWizardBeforeContext(db, caseId, round, normalizeReportCompareModeInline(r.report_compare_mode));
+    // Round 1: Before is the enrollment report — paired in the same batch, or a starting point.
+    const needsBefore = round === 1;
+    if (!blocker && !needsBefore && (!ctx.can_reuse || !ctx.prior_session_id)) {
+      blocker =
+        ctx.reuse_blocked === "incomplete_source"
+          ? "The previous round's PDF was incomplete — open this client's report wizard and upload a complete Before."
+          : "No published earlier round to compare with — open this client's report wizard and upload the Before.";
+    }
+    const [drafts] = await db.query<RowDataPacket[]>(
+      `SELECT id FROM report_wizard_sessions WHERE case_id = ? AND round_number = ? AND status != 'published' ORDER BY id DESC LIMIT 1`,
+      [caseId, round],
+    );
+    if (drafts[0]) warnings.push(`An unfinished Round ${round} draft already exists — this upload starts a new one.`);
+    if (reportDateIso && ctx.report_date_after && reportDateIso <= String(ctx.report_date_after).slice(0, 10)) {
+      warnings.push(`Report date ${reportDateIso} is not newer than the last round's report (${ctx.report_date_after}) — check it is the new pull.`);
+    }
+    candidates.push({
+      client_id: clientId,
+      case_id: caseId,
+      name: `${r.first_name} ${r.last_name}`.trim(),
+      score: c.score,
+      reasons: c.reasons,
+      pipeline_stage: stage,
+      max_rounds: maxRounds,
+      round_number: round,
+      expected_round: expected ?? null,
+      prior_session_id: needsBefore ? null : ctx.prior_session_id ?? null,
+      needs_before: needsBefore,
+      preferred_language: r.preferred_language === "es" ? "es" : "en",
+      compare_mode: normalizeReportCompareModeInline(r.report_compare_mode),
+      prior_report_date: ctx.report_date_after ?? null,
+      blocker,
+      warnings,
+    });
+  }
+
+  // A client picked by hand who is not in the list has no active case (reports need one).
+  const pickedClientMissing = !!forcedClientId && !candidates.some((c) => c.client_id === forcedClientId);
+  const [best, second] = scored;
+  const sure = !forcedClientId && !!best && best.strong && best.score >= 60 && (!second || best.score - second.score >= 25);
+
+  return {
+    file: {
+      name: file.originalname,
+      sha256,
+      byte_size: file.buffer.length,
+      provider: skel?.provider ?? detectProvider(text),
+      report_date: reportDateIso,
+      pages: skel?.totalPages ?? 0,
+      file_round: fileHints.round,
+    },
+    complete: !incomplete,
+    incomplete_reason: incomplete,
+    duplicate: dup
+      ? {
+          client_id: dup.client_id != null ? Number(dup.client_id) : null,
+          client_name: dup.name ? String(dup.name) : null,
+          session_id: dup.report_wizard_session_id != null ? Number(dup.report_wizard_session_id) : null,
+          round_number: dup.round_number != null ? Number(dup.round_number) : null,
+        }
+      : null,
+    candidates,
+    sure,
+    picked_client_missing: pickedClientMissing,
+  };
+}
+
 async function resolveWizardBeforeContext(
   pool: Pool,
   caseId: number,
@@ -84471,10 +84872,129 @@ function buildApp() {
     },
   );
 
+  /** Bulk upload / Chrome extension: pick a client by hand (active case only, name + id). */
+  app.get(
+    "/api/admin/report-wizard/bulk/clients",
+    requireAdminOrReportExtension,
+    denyAffiliateAccess,
+    async (req: AuthedRequest, res) => {
+      const q = String(req.query.search || "").trim().slice(0, 80);
+      if (q.length < 2) return res.json({ clients: [] });
+      const like = `%${q.replace(/[%_]/g, "")}%`;
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT c.id, c.first_name, c.last_name, cr.pipeline_stage
+         FROM clients c
+         JOIN credit_repair_cases cr ON cr.client_id = c.id AND cr.status = 'active'
+         WHERE CONCAT(c.first_name, ' ', c.last_name) LIKE ? OR c.email LIKE ? OR c.phone LIKE ?
+         ORDER BY c.first_name, c.last_name
+         LIMIT 12`,
+        [like, like, like],
+      );
+      const seen = new Set<number>();
+      res.json({
+        clients: rows
+          .filter((r) => !seen.has(Number(r.id)) && !!seen.add(Number(r.id)))
+          .map((r) => ({ id: Number(r.id), name: `${r.first_name} ${r.last_name}`.trim(), pipeline_stage: String(r.pipeline_stage || "") })),
+      });
+    },
+  );
+
+  /** Chrome extension: who is connected (shown in the extension popup). */
+  app.get(
+    "/api/admin/report-extension/me",
+    requireAdminOrReportExtension,
+    denyAffiliateAccess,
+    async (req: AuthedRequest, res) => {
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `SELECT first_name, last_name, email FROM admins WHERE id = ? LIMIT 1`,
+        [req.auth!.id],
+      );
+      const a = rows[0];
+      res.json({ name: a ? `${a.first_name} ${a.last_name}`.trim() : "", email: a?.email ?? req.auth!.email });
+    },
+  );
+
+  /** Profile → Chrome extension: connected browsers. */
+  app.get("/api/admin/report-extension/tokens", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, label, created_at, last_used_at, expires_at
+       FROM admin_report_extension_tokens
+       WHERE admin_id = ? AND revoked_at IS NULL AND expires_at > NOW()
+       ORDER BY created_at DESC`,
+      [req.auth!.id],
+    );
+    res.json({ tokens: rows });
+  });
+
+  /** Profile → Chrome extension → Connect: new token, returned once (only its hash is stored). */
+  app.post("/api/admin/report-extension/tokens", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const label = String(req.body?.label || "Chrome").trim().slice(0, 120) || "Chrome";
+    // Keep the newest few; connecting again on the same browser replaces older ones.
+    await pool.query(
+      `UPDATE admin_report_extension_tokens SET revoked_at = NOW()
+       WHERE admin_id = ? AND revoked_at IS NULL AND id NOT IN (
+         SELECT id FROM (
+           SELECT id FROM admin_report_extension_tokens
+           WHERE admin_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT ?
+         ) keep
+       )`,
+      [req.auth!.id, req.auth!.id, REPORT_EXTENSION_MAX_ACTIVE - 1],
+    );
+    const raw = `${REPORT_EXTENSION_TOKEN_PREFIX}${crypto.randomBytes(32).toString("base64url")}`;
+    const expiresAt = new Date(Date.now() + REPORT_EXTENSION_TOKEN_DAYS * 86400_000);
+    const [ins] = await pool.query<ResultSetHeader>(
+      `INSERT INTO admin_report_extension_tokens (admin_id, token_hash, label, expires_at) VALUES (?, ?, ?, ?)`,
+      [req.auth!.id, hashReportExtensionToken(raw), label, expiresAt],
+    );
+    res.status(201).json({ id: ins.insertId, token: raw, expires_at: expiresAt.toISOString(), crm_url: APP_URL });
+  });
+
+  /** Profile → Chrome extension → Disconnect. */
+  app.delete("/api/admin/report-extension/tokens/:id", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const [r] = await pool.query<ResultSetHeader>(
+      `UPDATE admin_report_extension_tokens SET revoked_at = NOW() WHERE id = ? AND admin_id = ? AND revoked_at IS NULL`,
+      [Number(req.params.id) || 0, req.auth!.id],
+    );
+    if (!r.affectedRows) return res.status(404).json({ error: "Not found" });
+    res.json({ ok: true });
+  });
+
+  /**
+   * Bulk report upload, step 1 (one PDF per request — Vercel body limit): which client and
+   * round is this report, is it complete, was it uploaded before? Read-only; the reports are
+   * then started one by one through POST /api/admin/cases/:caseId/report-wizard/sessions.
+   */
+  app.post(
+    "/api/admin/report-wizard/bulk/identify",
+    requireAdminOrReportExtension,
+    denyAffiliateAccess,
+    upload.single("pdf"),
+    async (req: AuthedRequest, res) => {
+      const file = req.file;
+      if (!file) return res.status(400).json({ error: "pdf is required" });
+      const sizeErr = assertMultipartUnderVercelLimit([file]);
+      if (sizeErr) return res.status(413).json({ error: sizeErr });
+      if (file.mimetype !== "application/pdf" || !isPdfBuffer(file.buffer)) {
+        return res.status(400).json({ error: "Only PDF files are accepted" });
+      }
+      try {
+        res.json(
+          await identifyBulkReportPdf(pool, file, {
+            clientId: Number(req.body?.client_id) || null,
+            roundNumber: Number(req.body?.round_number) || null,
+          }),
+        );
+      } catch (e: any) {
+        console.error("[report-wizard/bulk/identify]", e?.message || e);
+        res.status(500).json({ error: "Could not read this PDF" });
+      }
+    },
+  );
+
   /** Stage a single Before PDF (sequential upload — stays under Vercel body limit). */
   app.post(
     "/api/admin/cases/:caseId/report-wizard/stage-pdf",
-    requireAdmin,
+    requireAdminOrReportExtension,
     denyAffiliateAccess,
     upload.single("pdf"),
     async (req: AuthedRequest, res) => {
@@ -84554,7 +85074,7 @@ function buildApp() {
 
   app.post(
     "/api/admin/cases/:caseId/report-wizard/sessions",
-    requireAdmin,
+    requireAdminOrReportExtension,
     denyAffiliateAccess,
     upload.fields([
       { name: "before_pdf", maxCount: 1 },
@@ -86334,6 +86854,11 @@ export {
   computeFileStrengthScore,
   validateReportCompliance,
   enforceClaudeNarrativeCompliance,
+  bulkReportFileNameHints,
+  bulkReportTextHints,
+  bulkReportDateIso,
+  scoreBulkReportCandidate,
+  identifyBulkReportPdf,
   detectNegativeLines,
   sanitizePortalNextPath,
   extractUtilization,

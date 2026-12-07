@@ -79,6 +79,8 @@ interface Props {
   /** baseline (default) = vs enrollment; chain = vs prior After. */
   compareMode?: "baseline" | "chain";
   onPublished: () => void;
+  /** Open straight on this draft (e.g. a report started from bulk upload). */
+  initialSessionId?: number | null;
 }
 
 const ROUND_STAGES = [
@@ -140,6 +142,7 @@ export default function OfGReportWizard({
   suggestedRound,
   compareMode = "baseline",
   onPublished,
+  initialSessionId = null,
 }: Props) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
@@ -264,6 +267,12 @@ export default function OfGReportWizard({
     setSpanish(clientPreferredLanguage === "es");
     dispatch(fetchReportWizardDrafts(caseId));
   }, [open, suggestedRound, caseId, dispatch, clientPreferredLanguage]);
+
+  // Bulk upload: jump to the review of the draft that was just started.
+  useEffect(() => {
+    if (open && initialSessionId) void handleResumeDraft(initialSessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialSessionId]);
 
   useEffect(() => {
     if (!open) return;

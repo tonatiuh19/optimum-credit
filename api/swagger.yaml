@@ -9041,6 +9041,201 @@ paths:
             PDFs are complete. code reuse_incomplete_source = the reused prior PDF was
             incomplete (published as a Score update) — upload a complete Before.
 
+  /admin/report-wizard/bulk/clients:
+    get:
+      tags: [Admin]
+      summary: Bulk upload / Chrome extension — find a client by hand
+      description: Clients with an active case whose name, email or phone matches (id, name, stage only; max 12). Accepts an admin session or a Chrome extension token.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: search
+          required: true
+          schema: { type: string, minLength: 2 }
+      responses:
+        "200":
+          description: Matches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        pipeline_stage: { type: string }
+  /admin/report-extension/me:
+    get:
+      tags: [Admin]
+      summary: Chrome extension — who is connected
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Staff member behind the token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  email: { type: string }
+        "401": { description: "Token revoked / expired (code extension_token_invalid)" }
+  /admin/report-extension/tokens:
+    get:
+      tags: [Admin]
+      summary: Chrome extension — my connected browsers
+      description: Session only (an extension token cannot list or create tokens).
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Active tokens (never the token itself)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                        label: { type: string, nullable: true }
+                        created_at: { type: string, format: date-time }
+                        last_used_at: { type: string, format: date-time, nullable: true }
+                        expires_at: { type: string, format: date-time }
+    post:
+      tags: [Admin]
+      summary: Chrome extension — connect this browser
+      description: |
+        Creates a token (prefix `ofgx_`, 90 days) and returns it once; only its SHA-256 is stored.
+        Keeps at most 5 active tokens per staff member (older ones are revoked). The token only
+        works on the report upload routes: bulk identify, bulk clients, report-extension/me,
+        `POST /admin/cases/{caseId}/report-wizard/stage-pdf` and `POST /admin/cases/{caseId}/report-wizard/sessions`.
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label: { type: string, maxLength: 120, example: "Chrome · Mac" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer }
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  crm_url: { type: string }
+  /admin/report-extension/tokens/{id}:
+    delete:
+      tags: [Admin]
+      summary: Chrome extension — disconnect a browser
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Revoked }
+        "404": { description: Not found (or not yours) }
+  /admin/report-wizard/bulk/identify:
+    post:
+      tags: [Admin]
+      summary: Bulk report upload — identify client, round and completeness of one PDF
+      description: |
+        Read-only (stores nothing). Reads one credit report PDF (≤ 4 MB) and returns the
+        likely client(s) with a 0–100 score and reasons (name in report, file name such as
+        `R3_Jane Doe.pdf`, ZIP, birth year), the round it would be, the published session reused
+        as Before, blockers (same rules as `POST /admin/cases/{caseId}/report-wizard/sessions`),
+        warnings, whether the PDF is complete (SmartCredit saved before accounts loaded), and
+        whether the same file was already uploaded. Reports are then started one by one through
+        `POST /admin/cases/{caseId}/report-wizard/sessions` with `reuse_before_session_id`.
+        Pass `client_id` to evaluate a client staff picked by hand. Affiliates are denied.
+        Round 1 candidates have `needs_before: true` (Before = enrollment report paired in the
+        batch, or `starting_point`). Accepts an admin session or a Chrome extension token.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [pdf]
+              properties:
+                pdf:
+                  type: string
+                  format: binary
+                client_id:
+                  type: integer
+                  description: Optional client chosen by staff (always listed first).
+      responses:
+        "200":
+          description: Identification result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  file:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      sha256: { type: string }
+                      byte_size: { type: integer }
+                      provider: { type: string }
+                      report_date: { type: string, nullable: true, description: YYYY-MM-DD }
+                      pages: { type: integer }
+                      file_round: { type: integer, nullable: true }
+                  complete: { type: boolean }
+                  incomplete_reason: { type: string, nullable: true }
+                  duplicate:
+                    type: object
+                    nullable: true
+                    properties:
+                      client_id: { type: integer, nullable: true }
+                      client_name: { type: string, nullable: true }
+                      session_id: { type: integer, nullable: true }
+                      round_number: { type: integer, nullable: true }
+                  sure: { type: boolean, description: Best candidate is a strong, unambiguous match }
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        client_id: { type: integer }
+                        case_id: { type: integer }
+                        name: { type: string }
+                        score: { type: integer }
+                        reasons: { type: array, items: { type: string, enum: [name_in_pdf, last_name_in_pdf, name_in_file, partial_name_in_file, zip, birth_year, picked_by_staff] } }
+                        pipeline_stage: { type: string }
+                        max_rounds: { type: integer }
+                        round_number: { type: integer }
+                        prior_session_id: { type: integer, nullable: true }
+                        needs_before: { type: boolean, description: "Round 1: Before is the enrollment report (pair in batch) or starting point" }
+                        preferred_language: { type: string, enum: [en, es] }
+                        compare_mode: { type: string, enum: [baseline, chain] }
+                        prior_report_date: { type: string, nullable: true }
+                        blocker: { type: string, nullable: true }
+                        warnings: { type: array, items: { type: string } }
+        "400": { description: Missing or non-PDF file }
+        "413": { description: File over the 4 MB upload limit }
   /admin/cases/{caseId}/report-wizard/stage-pdf:
     post:
       tags: [Admin]

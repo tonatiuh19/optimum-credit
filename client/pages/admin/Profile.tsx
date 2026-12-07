@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { OutOfOfficeCard } from "@/components/admin/out-of-office/OutOfOfficeCard";
 import { ClientCareSettingsCard } from "@/components/admin/out-of-office/ClientCareSettingsCard";
+import { ReportExtensionCard } from "@/components/admin/report-extension/ReportExtensionCard";
 import AdminPageHeader from "@/components/AdminPageHeader";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -127,6 +128,8 @@ export default function AdminProfile() {
       <OutOfOfficeCard />
 
       <ClientCareSettingsCard />
+
+      {user?.role !== "affiliate" && user?.role !== "underwriter" && <ReportExtensionCard />}
 
       <div className="rounded-xl border border-border bg-card px-4 py-3 sm:px-5">
         <div className="text-sm font-semibold text-foreground">

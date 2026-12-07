@@ -1,0 +1,189 @@
+import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import api from "@/lib/api";
+import type { BulkReportIdentifyResult } from "@shared/api";
+
+/**
+ * Bulk report upload (many After PDFs at once). Each row: identify (client + round + completeness,
+ * read-only) → staff confirm → start the report through the normal wizard create route, so every
+ * report lands in review exactly like a single upload. File objects live in the component (not
+ * serializable); the store keeps everything else.
+ */
+export type BulkReportRowStatus =
+  | "queued"
+  | "identifying"
+  | "identified"
+  | "identify_failed"
+  | "starting"
+  | "started"
+  | "start_failed";
+
+export interface BulkReportRow {
+  id: string;
+  fileName: string;
+  byteSize: number;
+  status: BulkReportRowStatus;
+  result: BulkReportIdentifyResult | null;
+  /** Chosen candidate (client id) — pre-filled for sure matches. */
+  clientId: number | null;
+  roundNumber: number | null;
+  confirmed: boolean;
+  /** Round 1 with one report: use it as the starting point (Before = After). */
+  startingPoint: boolean;
+  sessionId: number | null;
+  error: string | null;
+}
+
+interface ReportBulkState {
+  rows: BulkReportRow[];
+}
+
+const initialState: ReportBulkState = { rows: [] };
+
+const errMsg = (e: any, fallback: string) => String(e?.response?.data?.error || e?.message || fallback);
+
+export const identifyBulkReport = createAsyncThunk<
+  BulkReportIdentifyResult,
+  { rowId: string; file: File; clientId?: number | null; roundNumber?: number | null },
+  { rejectValue: string }
+>("reportBulk/identify", async ({ file, clientId, roundNumber }, { rejectWithValue }) => {
+  const fd = new FormData();
+  fd.append("pdf", file);
+  if (clientId) fd.append("client_id", String(clientId));
+  if (roundNumber) fd.append("round_number", String(roundNumber));
+  try {
+    const { data } = await api.post<BulkReportIdentifyResult>("/admin/report-wizard/bulk/identify", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return data;
+  } catch (e: any) {
+    return rejectWithValue(errMsg(e, "Could not read this PDF"));
+  }
+});
+
+/** Same route and options as the single-report wizard (Claude narrative on, Before = previous round). */
+export const startBulkReport = createAsyncThunk<
+  { sessionId: number },
+  {
+    rowId: string;
+    file: File;
+    caseId: number;
+    roundNumber: number;
+    spanish: boolean;
+    /** Round 2+: the published session whose PDF is the Before. */
+    priorSessionId?: number | null;
+    /** Round 1 pair: the enrollment report (staged first — Vercel body limit). */
+    beforeFile?: File | null;
+    /** Round 1 with one report. */
+    startingPoint?: boolean;
+  },
+  { rejectValue: string }
+>("reportBulk/start", async (args, { rejectWithValue }) => {
+  const fd = new FormData();
+  if (args.beforeFile) {
+    try {
+      const stage = new FormData();
+      stage.append("pdf", args.beforeFile);
+      const { data } = await api.post<{ staged_id: number }>(`/admin/cases/${args.caseId}/report-wizard/stage-pdf`, stage, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      fd.append("staged_before_id", String(data.staged_id));
+    } catch (e: any) {
+      return rejectWithValue(errMsg(e, "Could not upload the Before report"));
+    }
+  } else if (args.startingPoint) {
+    fd.append("starting_point", "true");
+  } else if (args.priorSessionId) {
+    fd.append("reuse_before_session_id", String(args.priorSessionId));
+  } else {
+    return rejectWithValue("No Before report for this round");
+  }
+  fd.append("after_pdf", args.file);
+  fd.append("round_number", String(args.roundNumber));
+  fd.append("enhance_with_claude", "true");
+  if (args.spanish) fd.append("spanish", "true");
+  try {
+    const { data } = await api.post<{ session: { id: number } | null }>(
+      `/admin/cases/${args.caseId}/report-wizard/sessions`,
+      fd,
+      { headers: { "Content-Type": "multipart/form-data" }, timeout: 300_000 },
+    );
+    if (!data.session?.id) return rejectWithValue("The report was not created");
+    return { sessionId: data.session.id };
+  } catch (e: any) {
+    return rejectWithValue(errMsg(e, "Could not start this report"));
+  }
+});
+
+const patch = (state: ReportBulkState, id: string, p: Partial<BulkReportRow>) => {
+  const row = state.rows.find((r) => r.id === id);
+  if (row) Object.assign(row, p);
+};
+
+const reportBulkSlice = createSlice({
+  name: "reportBulk",
+  initialState,
+  reducers: {
+    addBulkReportRows(state, action: PayloadAction<Array<Pick<BulkReportRow, "id" | "fileName" | "byteSize">>>) {
+      for (const r of action.payload) {
+        state.rows.push({ ...r, status: "queued", result: null, clientId: null, roundNumber: null, confirmed: false, startingPoint: false, sessionId: null, error: null });
+      }
+    },
+    removeBulkReportRow(state, action: PayloadAction<string>) {
+      state.rows = state.rows.filter((r) => r.id !== action.payload);
+    },
+    clearBulkReportRows(state) {
+      state.rows = [];
+    },
+    setBulkReportRowStatus(state, action: PayloadAction<{ id: string; status: BulkReportRowStatus; error?: string | null }>) {
+      patch(state, action.payload.id, { status: action.payload.status, error: action.payload.error ?? null });
+    },
+    setBulkReportConfirmed(state, action: PayloadAction<{ id: string; confirmed: boolean }>) {
+      patch(state, action.payload.id, { confirmed: action.payload.confirmed });
+    },
+    setBulkReportStartingPoint(state, action: PayloadAction<{ id: string; on: boolean }>) {
+      patch(state, action.payload.id, { startingPoint: action.payload.on, confirmed: action.payload.on });
+    },
+    setBulkReportClient(state, action: PayloadAction<{ id: string; clientId: number }>) {
+      const row = state.rows.find((r) => r.id === action.payload.id);
+      const cand = row?.result?.candidates.find((c) => c.client_id === action.payload.clientId);
+      if (row && cand) Object.assign(row, { clientId: cand.client_id, roundNumber: cand.round_number, confirmed: false });
+    },
+    /** Confirm the given rows in one click (the dialog passes the sure, startable ones). */
+    confirmBulkReports(state, action: PayloadAction<string[]>) {
+      const ids = new Set(action.payload);
+      for (const r of state.rows) if (ids.has(r.id)) r.confirmed = true;
+    },
+  },
+  extraReducers: (b) => {
+    b.addCase(identifyBulkReport.pending, (s, a) => patch(s, a.meta.arg.rowId, { status: "identifying", error: null }))
+      .addCase(identifyBulkReport.fulfilled, (s, a) => {
+        const best = a.payload.candidates[0] ?? null;
+        // Pre-fill only a sure match, or the client staff picked; anything else waits for a choice.
+        const pick = a.payload.sure || (a.meta.arg.clientId && best?.client_id === a.meta.arg.clientId) ? best : null;
+        patch(s, a.meta.arg.rowId, {
+          status: "identified",
+          result: a.payload,
+          clientId: pick?.client_id ?? null,
+          roundNumber: pick?.round_number ?? null,
+          confirmed: false,
+          startingPoint: false,
+        });
+      })
+      .addCase(identifyBulkReport.rejected, (s, a) => patch(s, a.meta.arg.rowId, { status: "identify_failed", error: a.payload ?? "Error" }))
+      .addCase(startBulkReport.pending, (s, a) => patch(s, a.meta.arg.rowId, { status: "starting", error: null }))
+      .addCase(startBulkReport.fulfilled, (s, a) => patch(s, a.meta.arg.rowId, { status: "started", sessionId: a.payload.sessionId }))
+      .addCase(startBulkReport.rejected, (s, a) => patch(s, a.meta.arg.rowId, { status: "start_failed", error: a.payload ?? "Error" }));
+  },
+});
+
+export const {
+  addBulkReportRows,
+  removeBulkReportRow,
+  clearBulkReportRows,
+  setBulkReportRowStatus,
+  setBulkReportConfirmed,
+  setBulkReportClient,
+  setBulkReportStartingPoint,
+  confirmBulkReports,
+} = reportBulkSlice.actions;
+export default reportBulkSlice.reducer;

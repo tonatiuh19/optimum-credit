@@ -3261,3 +3261,88 @@ export interface ReportNarrativeFix {
   /** The phrase or rule that triggered the fix. */
   reason: string;
 }
+
+/** Bulk report upload: one candidate client for an uploaded credit report PDF. */
+export interface BulkReportCandidate {
+  client_id: number;
+  case_id: number;
+  name: string;
+  /** 0–100: how strongly the PDF / file name point to this client. */
+  score: number;
+  /** Why it matched (e.g. "Name in PDF", "ZIP 92660", "File name"). */
+  reasons: string[];
+  pipeline_stage: string;
+  max_rounds: number;
+  /** Round this report would be (file name "R3_…" when valid, else the client's next round). */
+  round_number: number;
+  /** The client's next report round by the round rules (null when none is open). */
+  expected_round: number | null;
+  /** Published session whose PDF becomes the Before (null = round 1 / needs a Before upload). */
+  prior_session_id: number | null;
+  /**
+   * Round 1: the Before is the enrollment report — another file for the same client in the batch
+   * (older report date), or this one report used as the starting point.
+   */
+  needs_before: boolean;
+  preferred_language: "en" | "es";
+  compare_mode: "baseline" | "chain";
+  /** Report date of the Before it will be compared with (YYYY-MM-DD). */
+  prior_report_date: string | null;
+  /** Blocks a bulk start (open the client's report wizard instead). */
+  blocker: string | null;
+  /** Worth a look but does not block (round in file name differs, open draft, same date as last round…). */
+  warnings: string[];
+}
+
+/** Response of POST /api/admin/report-wizard/bulk/identify (nothing is stored). */
+export interface BulkReportIdentifyResult {
+  file: {
+    name: string;
+    sha256: string;
+    byte_size: number;
+    provider: string;
+    report_date: string | null;
+    pages: number;
+    /** Round number found in the file name ("R3_Jane Doe.pdf" → 3). */
+    file_round: number | null;
+  };
+  /** False when the PDF was saved before every account loaded (re-save and upload again). */
+  complete: boolean;
+  incomplete_reason: string | null;
+  /** The same file was already uploaded for a report. */
+  duplicate: { client_id: number | null; client_name: string | null; session_id: number | null; round_number: number | null } | null;
+  candidates: BulkReportCandidate[];
+  /** True when the best candidate is a strong, unambiguous match. */
+  sure: boolean;
+  /** The client staff picked has no active case (reports need one). */
+  picked_client_missing: boolean;
+}
+
+/** A browser connected to the "Send report to OFG" Chrome extension (Profile). */
+export interface ReportExtensionToken {
+  id: number;
+  label: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string;
+}
+
+/** POST /api/admin/report-extension/tokens — the raw token is returned only here. */
+export interface ReportExtensionTokenCreated {
+  id: number;
+  token: string;
+  expires_at: string;
+  crm_url: string;
+}
+
+/** window.postMessage protocol between the CRM page and the extension's content script. */
+export const REPORT_EXTENSION_MESSAGE = {
+  /** Extension → page: installed (payload: { version }). */
+  ready: "OFG_REPORT_EXTENSION_READY",
+  /** Page → extension: ask whether it is installed. */
+  ping: "OFG_REPORT_EXTENSION_PING",
+  /** Page → extension: store this token (payload: { token, crmUrl, name }). */
+  connect: "OFG_REPORT_EXTENSION_CONNECT",
+  /** Extension → page: token saved. */
+  connected: "OFG_REPORT_EXTENSION_CONNECTED",
+} as const;

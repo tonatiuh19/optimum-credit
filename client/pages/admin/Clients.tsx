@@ -20,6 +20,7 @@ import {
   Upload,
   Download,
   ListRestart,
+  FileStack,
   Loader2,
 } from "lucide-react";
 import { useFormik } from "formik";
@@ -76,6 +77,7 @@ import { LabelChips } from "@/components/admin/LabelChips";
 import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
 import { RoundImportDialog } from "@/components/admin/RoundImportDialog";
+import { BulkReportUploadDialog } from "@/components/admin/bulk-report/BulkReportUploadDialog";
 import ClientReferrersEditor, {
   emptyReferrerSlots,
   linksToReferrerSlots,
@@ -751,6 +753,7 @@ export default function AdminClients() {
   const { clients, clientsPagination, clientsLoading, clientsExporting, clientBlockedCounts } =
     useAppSelector((s) => s.admin);
   const [roundImportOpen, setRoundImportOpen] = useState(false);
+  const [bulkReportOpen, setBulkReportOpen] = useState(false);
   /** Blocked view (CRC blocks / stalled); not shown to affiliates. */
   const [blockedView, setBlockedView] = useState<ClientBlockedValue>(null);
   const { labels } = useAppSelector((s) => s.prospects);
@@ -1070,6 +1073,17 @@ export default function AdminClients() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {!isAffiliate && user?.role !== "underwriter" && (
+              <button
+                type="button"
+                onClick={() => setBulkReportOpen(true)}
+                className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-medium shadow-sm hover:bg-primary/90 transition-colors"
+                data-testid="bulk-report-open"
+              >
+                <FileStack className="w-4 h-4" />
+                {t("bulkReport.button")}
+              </button>
+            )}
             {user?.is_release_manager && (
               <button
                 type="button"
@@ -1458,6 +1472,7 @@ export default function AdminClients() {
       {user?.is_release_manager && (
         <RoundImportDialog open={roundImportOpen} onOpenChange={setRoundImportOpen} onApplied={() => loadClients(1)} />
       )}
+      {!isAffiliate && user?.role !== "underwriter" && <BulkReportUploadDialog open={bulkReportOpen} onOpenChange={setBulkReportOpen} />}
       {!isAffiliate && (
         <ClientBlockedFilter value={blockedView} onChange={setBlockedView} counts={clientBlockedCounts} />
       )}
