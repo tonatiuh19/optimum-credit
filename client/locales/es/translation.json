@@ -1676,6 +1676,13 @@
       "label": "No hay informe de antes de empezar.",
       "hint": "Usa un solo informe como punto de partida: súbelo como Después. Muestra los puntajes y los elementos a disputar, aún sin cambios.",
       "readyExtract": "Listo para crear el punto de partida de la Ronda 1 con {{after}}"
+    },
+    "complianceFixes": {
+      "title_one": "Corrección automática de compliance: {{count}} línea cambiada",
+      "title_other": "Corrección automática de compliance: {{count}} líneas cambiadas",
+      "body": "Estas líneas usaban frases que el control de compliance bloquea, así que se reescribieron antes de la revisión. Revisa la nueva redacción y luego genera la vista previa como siempre.",
+      "reason": "bloqueado: \"{{phrase}}\"",
+      "removed": "Línea eliminada (no quedaba texto válido)"
     }
   },
   "infoRequests": {

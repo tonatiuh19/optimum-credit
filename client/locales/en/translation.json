@@ -1676,6 +1676,13 @@
       "label": "No report from before we started.",
       "hint": "Use one report as the starting point: upload it as After. It shows scores and items to dispute, with no changes yet.",
       "readyExtract": "Ready to create the Round 1 starting point from {{after}}"
+    },
+    "complianceFixes": {
+      "title_one": "Compliance auto-fix: {{count}} line changed",
+      "title_other": "Compliance auto-fix: {{count}} lines changed",
+      "body": "These lines used wording the compliance check blocks, so they were rewritten before review. Check the new wording, then preview as usual.",
+      "reason": "blocked: \"{{phrase}}\"",
+      "removed": "Line removed (nothing compliant left)"
     }
   },
   "infoRequests": {

@@ -75,7 +75,7 @@ import type {
   LeadCreditInsightsRow,
   ReferralPartnerLeaderboardResponse,
 } from "../shared/api";
-import type { InfoRequestPresetKey } from "../shared/api";
+import type { InfoRequestPresetKey, ReportNarrativeFix } from "../shared/api";
 // ============================================================================
 // INLINED HELPERS (Vercel serverless — do NOT runtime-import sibling api/*.ts)
 // Unit tests import from ./progressReportAlerts, ./ofgReportClaudeEnhance,
@@ -580,6 +580,10 @@ Compliance (non-negotiable):
 - NO score guarantees — use "projected" or "on track for"
 - Tradeline codes only as IH-1, IH-2, etc. — NEVER cardholder names
 - Do NOT invent removals, scores, or accounts that are not in the input
+- NEVER write these words/phrases (the report is blocked if they appear in OFG's own wording): "guarantee", "guaranteed", "goodwill letter", "pay off your", "negotiate ... debt", "will increase ... N points", "largest score suppressor", "30-60 days", "next statement cycle", "30-60 dias", "proximo estado de cuenta"
+- NEVER use "..." or "…" and never truncate a sentence — write complete sentences
+- No timing promises — describe what OFG is doing, not when the bureaus will respond
+- Creditor names may be quoted exactly as given in the input (e.g. a lender named "GUARANTEED RATE" is fine)
 
 Return ONLY a JSON object (no markdown) with optional keys:
 {
@@ -33616,6 +33620,140 @@ const BLOCKED_PHRASES = [
   /will increase.*\d+ points/i,
 ];
 
+/**
+ * Lender names that contain a blocked word (e.g. the mortgage lender "Guaranteed Rate").
+ * A creditor name is a fact, not a promise, so it never trips the compliance check.
+ */
+const COMPLIANCE_SAFE_LENDER_NAMES =
+  /\bguarant(?:eed|y)\s+(?:rate|bank|federal|trust|national|home|mortgage)\b(?:\s+affinity)?/gi;
+
+function escapeRegExpInline(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Creditor names as printed on the report (ALL CAPS before the account number or " - ").
+ * "GUARANTEED RATE/SM 414511****" → "GUARANTEED RATE/SM". Lower-case text is never a name.
+ */
+function reportCreditorNames(data: Pick<OfGReportData, "wins" | "targets">): string[] {
+  const names = new Set<string>();
+  for (const raw of [
+    ...(data.wins || []).map((w) => w.itemRemoved),
+    ...(data.targets || []).map((t) => t.item),
+  ]) {
+    const head = String(raw || "").split(/\s+-\s+|\(|\d/)[0].trim();
+    if (head.length >= 4 && /[A-Z]/.test(head) && !/[a-z]/.test(head)) names.add(head);
+  }
+  return [...names].sort((a, b) => b.length - a.length);
+}
+
+/** Text with creditor / lender names blanked, so only OFG's own wording is checked. */
+function maskCreditorNamesForCompliance(text: string, names: string[]): string {
+  let out = String(text || "").replace(COMPLIANCE_SAFE_LENDER_NAMES, "[creditor]");
+  for (const n of names) out = out.replace(new RegExp(escapeRegExpInline(n), "gi"), "[creditor]");
+  return out;
+}
+
+/** First blocked phrase (hard compliance or v1 language rule) in `text`, or null. */
+function reportBlockedPhraseMatch(text: string, names: string[]): string | null {
+  const masked = maskCreditorNamesForCompliance(text, names);
+  for (const re of [...BLOCKED_PHRASES, PV2_BANNED]) {
+    const m = re.exec(masked);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+/** Safe wording for the v1 language rules (facts only, no timing promises, no truncation). */
+const NARRATIVE_SAFE_REWRITES: Array<[RegExp, string]> = [
+  [/\s*(?:\.\.\.|…)\s*$/g, "."],
+  [/\s*(?:\.\.\.|…)\s*/g, " "],
+  [/(?:the\s+)?(?:single\s+)?largest score suppressor/gi, "the biggest factor holding the score back"],
+  [/(?:within\s+|in\s+)?30-60 days/gi, "in the coming weeks"],
+  [/(?:en\s+)?30-60 dias/gi, "en las proximas semanas"],
+  [/(?:the\s+)?next statement cycle/gi, "the next update"],
+  [/(?:el\s+)?proximo estado de cuenta/gi, "la proxima actualizacion"],
+];
+
+/**
+ * Make one Claude-written sentence compliant: safe rewrites first, then drop only the
+ * sentences that still carry a blocked phrase. Returns null when nothing safe is left.
+ */
+function rewriteNarrativeTextForCompliance(text: string, names: string[]): string | null {
+  let out = text;
+  for (const [re, to] of NARRATIVE_SAFE_REWRITES) {
+    if (reportBlockedPhraseMatch(out, names)) out = out.replace(re, to);
+  }
+  out = out.replace(/\s{2,}/g, " ").replace(/\s+([.,;])/g, "$1").trim();
+  if (!reportBlockedPhraseMatch(out, names)) return out || null;
+  const kept = out
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !reportBlockedPhraseMatch(sentence, names));
+  const joined = kept.join(" ").trim();
+  return joined && !reportBlockedPhraseMatch(joined, names) ? joined : null;
+}
+
+/**
+ * Guard for Enhance with Claude: every narrative line Claude wrote is checked against the same
+ * rules preview/publish enforce. A line that fails is rewritten (or reverted to the pre-Claude
+ * text, or removed) and logged, so staff see exactly what changed instead of a blocked preview.
+ */
+function enforceClaudeNarrativeCompliance(
+  base: OfGReportData,
+  enhanced: OfGReportData,
+): { data: OfGReportData; fixes: ReportNarrativeFix[] } {
+  const names = reportCreditorNames(enhanced);
+  const fixes: ReportNarrativeFix[] = [];
+  const fix = (field: string, text: string | null | undefined, fallback?: string | null): string | null => {
+    if (!text) return text ?? null;
+    const reason = reportBlockedPhraseMatch(text, names);
+    if (!reason) return text;
+    let after = rewriteNarrativeTextForCompliance(text, names);
+    if (after === null && fallback && !reportBlockedPhraseMatch(fallback, names)) after = fallback;
+    fixes.push({ field, before: text, after, reason });
+    return after;
+  };
+  const list = (field: string, items: string[] | undefined) =>
+    (items || [])
+      .map((s, i) => fix(`${field}[${i}]`, s))
+      .filter((s): s is string => !!s);
+
+  const data: OfGReportData = {
+    ...enhanced,
+    wins: enhanced.wins.map((w, i) => ({
+      ...w,
+      impact: fix(`wins[${i}].impact`, w.impact, base.wins[i]?.impact) ?? "",
+      status: fix(`wins[${i}].status`, w.status, base.wins[i]?.status) ?? "",
+    })),
+    targets: enhanced.targets.map((t, i) => ({
+      ...t,
+      detail: fix(`targets[${i}].detail`, t.detail, base.targets[i]?.detail) ?? "",
+    })),
+    actionPlan: enhanced.actionPlan
+      .map((a, i) => ({ ...a, description: fix(`actionPlan[${i}].description`, a.description, base.actionPlan[i]?.description) ?? "" }))
+      .filter((a) => a.description.length > 0)
+      .map((a, i) => ({ ...a, step: i + 1 })),
+    roadmap: { ...enhanced.roadmap, milestones: list("roadmap.milestones", enhanced.roadmap.milestones) },
+    positiveAccounts: list("positiveAccounts", enhanced.positiveAccounts),
+    actionNeeded: list("actionNeeded", enhanced.actionNeeded),
+    fundingReadinessNote: fix("fundingReadinessNote", enhanced.fundingReadinessNote, base.fundingReadinessNote) ?? undefined,
+    tradelineRecommendation: enhanced.tradelineRecommendation
+      ? (() => {
+          const impact = fix(
+            "tradelineRecommendation.projectedImpact",
+            enhanced.tradelineRecommendation.projectedImpact,
+            base.tradelineRecommendation?.projectedImpact,
+          );
+          return impact === null && enhanced.tradelineRecommendation.projectedImpact
+            ? base.tradelineRecommendation
+            : { ...enhanced.tradelineRecommendation, projectedImpact: impact ?? "" };
+        })()
+      : enhanced.tradelineRecommendation,
+  };
+  if (!data.actionPlan.length) data.actionPlan = base.actionPlan;
+  return { data: fixes.length ? syncPrimaryDualFieldsInline(data) : enhanced, fixes };
+}
+
 export type ReportComplianceResult = {
   /** Hard blockers — always reject preview/publish. */
   errors: string[];
@@ -33696,21 +33834,25 @@ function validateReportCompliance(data: OfGReportData): ReportComplianceResult {
 
   warnings.push(...scoresRoughlyMatchMiddle(data));
 
-  const textFields = [
-    data.fundingReadinessNote,
-    data.tradelineRecommendation?.projectedImpact,
-    ...data.actionPlan.map((a) => a.description),
-    ...data.wins.map((w) => w.itemRemoved),
-    ...data.targets.map((t) => t.item),
-  ].filter(Boolean) as string[];
+  const textFields: Array<[string, string | undefined]> = [
+    ["Funding readiness note", data.fundingReadinessNote],
+    ["Tradeline projected impact", data.tradelineRecommendation?.projectedImpact],
+    ...data.actionPlan.map((a, i): [string, string] => [`Action plan step ${i + 1}`, a.description]),
+    ...data.wins.map((w, i): [string, string] => [`Win ${i + 1}`, w.itemRemoved]),
+    ...data.targets.map((t, i): [string, string] => [`Target ${i + 1}`, t.item]),
+  ];
+  // Creditor names ("GUARANTEED RATE") are facts, not promises — only OFG's wording is checked.
+  const creditorNames = reportCreditorNames(data);
 
-  for (const text of textFields) {
-    for (const re of BLOCKED_PHRASES) {
-      if (re.test(text)) {
-        errors.push(
-          `Compliance issue: prohibited phrase in "${text.slice(0, 40)}..."`,
-        );
-      }
+  for (const [label, text] of textFields) {
+    if (!text) continue;
+    const masked = maskCreditorNamesForCompliance(text, creditorNames);
+    const hit = BLOCKED_PHRASES.map((re) => re.exec(masked)?.[0]).find(Boolean);
+    if (hit) {
+      // Name the word and the whole sentence so staff can see what to change.
+      errors.push(
+        `Compliance issue: prohibited phrase "${hit}" in ${label}: "${text.length > 160 ? `${text.slice(0, 160)}…` : text}"`,
+      );
     }
   }
 
@@ -37097,13 +37239,14 @@ function parseWizardJsonField<T>(val: unknown): T | null {
 async function runClaudeOfgReportNarrative(opts: {
   data: OfGReportData;
   afterPdfText?: string;
-}): Promise<{ data: OfGReportData; enhanced: boolean; error?: string }> {
+}): Promise<{ data: OfGReportData; enhanced: boolean; error?: string; fixes: ReportNarrativeFix[] }> {
   const apiKey = reportsAnthropicKey();
   if (!apiKey) {
     return {
       data: opts.data,
       enhanced: false,
       error: "ANTHROPIC_API_KEY not set",
+      fixes: [],
     };
   }
   const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
@@ -37160,17 +37303,21 @@ async function runClaudeOfgReportNarrative(opts: {
         data: opts.data,
         enhanced: false,
         error: "Claude returned no parseable narrative JSON",
+        fixes: [],
       };
     }
-    return {
-      data: mergeClaudeNarrativeEnhancement(opts.data, draft),
-      enhanced: true,
-    };
+    // Same rules preview/publish enforce: fix Claude's wording here so review never stalls on it.
+    const checked = enforceClaudeNarrativeCompliance(
+      opts.data,
+      mergeClaudeNarrativeEnhancement(opts.data, draft),
+    );
+    return { data: checked.data, enhanced: true, fixes: checked.fixes };
   } catch (e: any) {
     return {
       data: opts.data,
       enhanced: false,
       error: String(e?.message || e).slice(0, 200),
+      fixes: [],
     };
   }
 }
@@ -37433,6 +37580,7 @@ async function runWizardSessionExtraction(
     meta.claude_narrative = narrative.enhanced;
     meta.claude_narrative_error = narrative.error ?? null;
     meta.claude_narrative_at = new Date().toISOString();
+    meta.claude_narrative_fixes = narrative.fixes;
     return { data: narrative.data, meta };
   }
 
@@ -84803,6 +84951,7 @@ function buildApp() {
           meta.claude_narrative = narrative.enhanced;
           meta.claude_narrative_error = narrative.error ?? null;
           meta.claude_narrative_at = new Date().toISOString();
+          meta.claude_narrative_fixes = narrative.fixes;
         } else {
           meta.claude_narrative = false;
           if (options.enhance_with_claude && !reportsAnthropicKey()) {
@@ -84986,6 +85135,7 @@ function buildApp() {
       meta.claude_narrative_at = new Date().toISOString();
       meta.claude_narrative_error = null;
       meta.claude_narrative_manual = true;
+      meta.claude_narrative_fixes = narrative.fixes;
 
       await pool.query(
         `UPDATE report_wizard_sessions
@@ -86183,6 +86333,7 @@ export {
   buildConfidence,
   computeFileStrengthScore,
   validateReportCompliance,
+  enforceClaudeNarrativeCompliance,
   detectNegativeLines,
   sanitizePortalNextPath,
   extractUtilization,

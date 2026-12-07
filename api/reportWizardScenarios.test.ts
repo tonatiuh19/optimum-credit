@@ -7,6 +7,7 @@ import {
   diffItems,
   extractAllScores,
   middleScore,
+  enforceClaudeNarrativeCompliance,
   validateReportCompliance,
 } from "./index";
 
@@ -141,6 +142,28 @@ describe("validateReportCompliance", () => {
     );
   });
 
+  it("does not block a creditor named GUARANTEED RATE (lender name, not a promise)", () => {
+    const data = sampleData();
+    data.targets[0].item = "GUARANTEED RATE/SM 414511****";
+    data.actionPlan = [
+      {
+        step: 1,
+        owner: "ofg",
+        description:
+          "OFG will submit Round 3 targeted disputes for remaining items, including the Indeterminate status on GUARANTEED RATE/SM 414511****.",
+      },
+    ];
+    expect(validateReportCompliance(data).errors).toHaveLength(0);
+  });
+
+  it("names the blocked word and the full sentence", () => {
+    const data = sampleData();
+    data.actionPlan = [{ step: 1, owner: "ofg", description: "OFG will submit Round 3 targeted disputes and we guarantee deletions." }];
+    const msg = validateReportCompliance(data).errors.join(" ");
+    expect(msg).toMatch(/"guarantee" in Action plan step 1/);
+    expect(msg).toMatch(/we guarantee deletions/);
+  });
+
   it("warns on implausible score drop (soft — does not hard-block)", () => {
     const data = sampleData();
     data.bureauScores.transunion.before = 750;
@@ -157,5 +180,41 @@ describe("validateReportCompliance", () => {
       projectedImpact: "Projected improvement",
     };
     expect(validateReportCompliance(data).errors.join(" ")).toMatch(/IH-N/);
+  });
+});
+
+describe("enforceClaudeNarrativeCompliance (Enhance with Claude guard)", () => {
+  it("rewrites, drops only the bad sentence, and logs every change", () => {
+    const base = sampleData();
+    base.actionPlan = [{ step: 1, owner: "ofg", description: "OFG will submit targeted disputes for remaining items" }];
+    const enhanced = sampleData();
+    enhanced.targets[0].item = "GUARANTEED RATE/SM 414511****";
+    enhanced.targets[0].detail = "This is the single largest score suppressor currently active.";
+    enhanced.actionPlan = [
+      { step: 1, owner: "ofg", description: "OFG will submit Round 3 disputes on GUARANTEED RATE/SM. We guarantee it will be removed." },
+      { step: 2, owner: "client", description: "Keep balances low for the next statement cycle..." },
+    ];
+    const { data, fixes } = enforceClaudeNarrativeCompliance(base, enhanced);
+    expect(data.actionPlan[0].description).toBe("OFG will submit Round 3 disputes on GUARANTEED RATE/SM.");
+    expect(data.actionPlan[1].description).toBe("Keep balances low for the next update.");
+    expect(data.targets[0].detail).toBe("This is the biggest factor holding the score back currently active.");
+    expect(fixes.map((f) => f.field).sort()).toEqual(["actionPlan[0].description", "actionPlan[1].description", "targets[0].detail"]);
+    expect(validateReportCompliance(data).errors).toHaveLength(0);
+  });
+
+  it("falls back to the pre-Claude text when nothing compliant is left", () => {
+    const base = sampleData();
+    base.fundingReadinessNote = "Funding readiness improves as remaining items resolve.";
+    const enhanced = { ...sampleData(), fundingReadinessNote: "We guarantee approval." };
+    const { data, fixes } = enforceClaudeNarrativeCompliance(base, enhanced);
+    expect(data.fundingReadinessNote).toBe(base.fundingReadinessNote);
+    expect(fixes[0]).toMatchObject({ field: "fundingReadinessNote", reason: "guarantee" });
+  });
+
+  it("leaves a clean draft untouched", () => {
+    const d = sampleData();
+    const out = enforceClaudeNarrativeCompliance(d, d);
+    expect(out.fixes).toEqual([]);
+    expect(out.data).toBe(d);
   });
 });

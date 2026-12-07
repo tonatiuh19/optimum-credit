@@ -58,6 +58,10 @@ import {
   roundOptionsForMax,
   suggestReportRoundExtended,
 } from "@/lib/extendedRounds";
+import {
+  NarrativeComplianceFixes,
+  narrativeComplianceFixes,
+} from "@/components/admin/NarrativeComplianceFixes";
 
 type BureauCode = "TU" | "EX" | "EQ";
 const ALL_BUREAUS: BureauCode[] = ["TU", "EX", "EQ"];
@@ -1188,6 +1192,9 @@ export default function OfGReportWizard({
                 </p>
               </div>
             )}
+            <NarrativeComplianceFixes
+              fixes={narrativeComplianceFixes(session?.extraction_meta)}
+            />
             {(() => {
               const warns = Array.isArray(
                 (session?.extraction_meta as Record<string, unknown> | undefined)

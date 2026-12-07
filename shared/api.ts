@@ -3246,3 +3246,18 @@ export interface StaffPermissionsResponse {
   permissions: StaffPermissions;
   staff: { id: number; name: string; role: string }[];
 }
+
+/**
+ * One automatic compliance fix applied to a Claude-written report sentence
+ * (stored in report wizard `extraction_meta.claude_narrative_fixes`).
+ */
+export interface ReportNarrativeFix {
+  /** Where the text lives, e.g. "actionPlan[2].description". */
+  field: string;
+  /** What Claude wrote. */
+  before: string;
+  /** What the report now says (null = the line was removed). */
+  after: string | null;
+  /** The phrase or rule that triggered the fix. */
+  reason: string;
+}
