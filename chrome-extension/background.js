@@ -101,7 +101,7 @@ async function capture(tabId) {
   const b64 = await printTabToPdf(tabId);
   const blob = b64ToBlob(b64);
   if (blob.size > MAX_BYTES) {
-    throw new Error(`This report is ${(blob.size / 1048576).toFixed(1)} MB; the CRM accepts up to 4 MB. Use Print → Save as PDF and the CRM bulk upload instead.`);
+    throw new Error(`This report is ${(blob.size / 1048576).toFixed(1)} MB; the CRM accepts up to 4 MB. Use Print → Save as PDF and upload it in the client's report wizard.`);
   }
   const fileName = `${safeName(tab.title)}.pdf`;
   const fd = new FormData();

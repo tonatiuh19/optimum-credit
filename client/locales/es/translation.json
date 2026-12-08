@@ -4481,7 +4481,9 @@
       "silent": "Las rondas pasadas se publican sin aviso; solo la ronda más nueva notifica al cliente.",
       "missing": "Falta la Ronda {{missing}} en esta carga. Agrega el reporte de la Ronda {{missing}} para que la Ronda {{round}} pueda seguir."
     },
-    "pendingBadge": "{{count}} reportes de tu carga en lote aún no se inician"
+    "pendingBadge": "{{count}} reportes de tu carga en lote aún no se inician",
+    "comingSoon": "Próximamente",
+    "comingSoonHint": "La carga en lote se está terminando. Por ahora sube cada reporte desde el cliente: Reportes → Generar."
   },
   "reportExtension": {
     "title": "Enviar reporte a OFG (Chrome)",

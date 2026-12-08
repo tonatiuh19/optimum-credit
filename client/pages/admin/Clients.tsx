@@ -78,6 +78,8 @@ import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
 import { RoundImportDialog } from "@/components/admin/RoundImportDialog";
 import { BulkReportUploadDialog } from "@/components/admin/bulk-report/BulkReportUploadDialog";
+import { BULK_REPORT_UPLOAD_ENABLED } from "@/lib/featureFlags";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import ClientReferrersEditor, {
   emptyReferrerSlots,
   linksToReferrerSlots,
@@ -1076,20 +1078,47 @@ export default function AdminClients() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {!isAffiliate && user?.role !== "underwriter" && (
-              <button
-                type="button"
-                onClick={() => setBulkReportOpen(true)}
-                className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-medium shadow-sm hover:bg-primary/90 transition-colors"
-                data-testid="bulk-report-open"
-              >
-                <FileStack className="w-4 h-4" />
-                {t("bulkReport.button")}
-                {bulkPending > 0 && (
-                  <span className="ml-0.5 rounded-full bg-primary-foreground px-1.5 text-[11px] font-bold text-primary" title={t("bulkReport.pendingBadge", { count: bulkPending })}>
-                    {bulkPending}
-                  </span>
-                )}
-              </button>
+              BULK_REPORT_UPLOAD_ENABLED ? (
+                <button
+                  type="button"
+                  onClick={() => setBulkReportOpen(true)}
+                  className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-medium shadow-sm hover:bg-primary/90 transition-colors"
+                  data-testid="bulk-report-open"
+                >
+                  <FileStack className="w-4 h-4" />
+                  {t("bulkReport.button")}
+                  {bulkPending > 0 && (
+                    <span className="ml-0.5 rounded-full bg-primary-foreground px-1.5 text-[11px] font-bold text-primary" title={t("bulkReport.pendingBadge", { count: bulkPending })}>
+                      {bulkPending}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <TooltipProvider delayDuration={150}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      {/* span: a disabled button fires no hover events, the tooltip needs them */}
+                      <span tabIndex={0} className="inline-flex cursor-not-allowed rounded-lg" data-testid="bulk-report-coming-soon">
+                        <button
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          className="pointer-events-none inline-flex items-center gap-2 h-9 px-4 rounded-lg border border-dashed border-input bg-muted text-muted-foreground text-sm font-medium"
+                        >
+                          <FileStack className="w-4 h-4" />
+                          {t("bulkReport.button")}
+                          <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary-foreground">
+                            {t("bulkReport.comingSoon")}
+                          </span>
+                        </button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="max-w-xs text-xs">
+                      {t("bulkReport.comingSoonHint")}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )
             )}
             {user?.is_release_manager && (
               <button
@@ -1479,7 +1508,7 @@ export default function AdminClients() {
       {user?.is_release_manager && (
         <RoundImportDialog open={roundImportOpen} onOpenChange={setRoundImportOpen} onApplied={() => loadClients(1)} />
       )}
-      {!isAffiliate && user?.role !== "underwriter" && <BulkReportUploadDialog open={bulkReportOpen} onOpenChange={setBulkReportOpen} />}
+      {BULK_REPORT_UPLOAD_ENABLED && !isAffiliate && user?.role !== "underwriter" && <BulkReportUploadDialog open={bulkReportOpen} onOpenChange={setBulkReportOpen} />}
       {!isAffiliate && (
         <ClientBlockedFilter value={blockedView} onChange={setBlockedView} counts={clientBlockedCounts} />
       )}

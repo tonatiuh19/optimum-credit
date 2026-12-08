@@ -4481,7 +4481,9 @@
       "silent": "Past rounds publish silently; only the newest round notifies the client.",
       "missing": "Round {{missing}} is missing from this upload. Add the Round {{missing}} report so Round {{round}} can follow it."
     },
-    "pendingBadge": "{{count}} reports in your bulk upload are not started yet"
+    "pendingBadge": "{{count}} reports in your bulk upload are not started yet",
+    "comingSoon": "Coming soon",
+    "comingSoonHint": "Bulk upload is being finished. For now, upload each report from the client: Reports → Generate."
   },
   "reportExtension": {
     "title": "Send report to OFG (Chrome)",
