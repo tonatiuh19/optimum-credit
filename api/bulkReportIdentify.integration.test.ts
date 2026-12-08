@@ -7,7 +7,8 @@ import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "mysql2/promise";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { identifyBulkReportPdf } from "./index";
+import request from "supertest";
+import { createServer, createSession, identifyBulkReportPdf } from "./index";
 import { cleanupIntegrationTestClients, createIntegrationTestPool } from "./testDbCleanup";
 
 const RUN = `vbr${Date.now()}`;
@@ -51,6 +52,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const all = Object.values(ids);
   await pool.query(`DELETE FROM credit_file_extractions WHERE client_id IN (?)`, [all]);
+  await pool.query(`DELETE FROM report_wizard_sessions WHERE client_id IN (?)`, [all]);
   await pool.query(`DELETE FROM credit_repair_cases WHERE client_id IN (?)`, [all]);
   await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: all });
   await pool.end();
@@ -71,6 +73,54 @@ describe("identifyBulkReportPdf", () => {
     expect(c.blocker).toMatch(/earlier round|not available/i);
     // A client without an active case is never a candidate.
     expect(r.candidates.map((x) => x.client_id)).not.toContain(ids.noCase);
+  });
+
+  it("blocker codes: a future round is 'not_yet' (a catch-up batch unlocks it in order)", async () => {
+    const buf = await report(`MARISOL ${LAST.toUpperCase()}`);
+    const r = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R5_Marisol ${LAST}.pdf` });
+    const c = r.candidates.find((x) => x.client_id === ids.main)!;
+    expect(c.round_number).toBe(5);
+    expect(c.blocker_code).toBe("not_yet");
+    // Round 3 is the client's next round but nothing earlier is published: also "not_yet".
+    const r3 = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R3_Marisol ${LAST}.pdf` });
+    expect(r3.candidates.find((x) => x.client_id === ids.main)!.blocker_code).toBe("not_yet");
+    // Round 1 has no blocker at all.
+    const r1 = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R1_Marisol ${LAST}.pdf` });
+    expect(r1.candidates.find((x) => x.client_id === ids.main)!.blocker_code).toBeNull();
+  });
+
+  it("a round above the case's maximum is never relabeled", async () => {
+    const buf = await report(`MARISOL ${LAST.toUpperCase()}`);
+    const r = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R7_Marisol ${LAST}.pdf` });
+    const c = r.candidates.find((x) => x.client_id === ids.main)!;
+    expect(c.round_number).toBe(7);
+    expect(c.blocker_code).toBe("stage");
+    expect(c.blocker).toMatch(/allows 5 rounds/);
+  });
+
+  it("catch-up drafts default to a silent publish; a normal recent draft still notifies", async () => {
+    const app = createServer();
+    const [[a]] = await pool.query<any>(`SELECT id, email FROM admins WHERE status = 'active' AND role IN ('admin','super_admin') ORDER BY id LIMIT 1`);
+    const token = await createSession("admin", a.id, a.email, "127.0.0.1", `vitest-${RUN}`);
+    const [[cs]] = await pool.query<any>(`SELECT id FROM credit_repair_cases WHERE client_id = ? LIMIT 1`, [ids.main]);
+    const recent = new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
+    const data = JSON.stringify({ reportDate: { before: recent, after: recent } });
+    const mk = async (opts: object) => {
+      const [ins] = await pool.query<any>(
+        `INSERT INTO report_wizard_sessions (case_id, client_id, round_number, status, options_json, reviewed_json, created_by_admin_id) VALUES (?, ?, 2, 'review', ?, ?, ?)`,
+        [cs.id, ids.main, JSON.stringify(opts), data, a.id],
+      );
+      return Number(ins.insertId);
+    };
+    const catchUp = await mk({ catch_up_until: 8 });
+    const normal = await mk({});
+    const d1 = await request(app).get(`/api/admin/report-wizard/sessions/${catchUp}/notify-default`).set("Authorization", `Bearer ${token}`);
+    expect(d1.body.notify_client).toBe(false);
+    expect(d1.body.reasons.join(" ")).toMatch(/Round 8 is the newest/);
+    await pool.query(`DELETE FROM report_wizard_sessions WHERE id = ?`, [catchUp]);
+    const d2 = await request(app).get(`/api/admin/report-wizard/sessions/${normal}/notify-default`).set("Authorization", `Bearer ${token}`);
+    expect(d2.body.notify_client).toBe(true);
+    await pool.query(`UPDATE admin_sessions SET is_active = 0 WHERE user_agent = ?`, [`vitest-${RUN}`]);
   });
 
   it("file name R1 → Round 1 needs the enrollment Before (no blocker)", async () => {

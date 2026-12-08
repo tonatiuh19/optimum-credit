@@ -18212,6 +18212,9 @@ async function assessOldRound(opts: {
   );
   const preparing = Number(prep[0]?.r || 0);
   if (preparing > opts.roundNumber) reasons.push(`Round ${preparing} is being prepared`);
+  const [optRows] = await pool.query<RowDataPacket[]>(`SELECT options_json FROM report_wizard_sessions WHERE id = ? LIMIT 1`, [opts.sessionId]);
+  const catchUpUntil = Number(parseWizardJsonField<OfGReportWizardOptions>(optRows[0]?.options_json)?.catch_up_until || 0);
+  if (catchUpUntil > opts.roundNumber) reasons.push(`Catching up past rounds: Round ${catchUpUntil} is the newest in this upload`);
   const raw = String(opts.afterReportDate || "").trim();
   const d = parseReportDate(raw) ?? (/^\d{4}-\d{2}-\d{2}/.test(raw) ? new Date(raw) : null);
   if (d && !Number.isNaN(d.getTime())) {
@@ -38225,8 +38228,10 @@ async function identifyBulkReportPdf(
     if (!forcedRound && fileHints.round && expected && fileHints.round !== expected) {
       warnings.push(`File name says Round ${fileHints.round}; the client's next report is Round ${expected}.`);
     }
-    round = Math.max(1, Math.min(round, maxRounds));
-    const alreadyPublished = await hasPublishedWizardRound(db, clientId, round);
+    // Never relabel: an R7 file on a 5-round case stays Round 7 and is blocked with a clear reason.
+    round = Math.max(1, round);
+    const overMax = round > maxRounds;
+    const alreadyPublished = overMax ? false : await hasPublishedWizardRound(db, clientId, round);
     let blocker = validatePublishRound({
       roundNumber: round,
       pipelineStage: stage,
@@ -38234,10 +38239,24 @@ async function identifyBulkReportPdf(
       highestPublished: highest,
       hasExistingReport: alreadyPublished,
     });
+    // Machine-readable reason: "not_yet" (an earlier round must be published first — a catch-up
+    // batch unlocks it in order) vs real problems the batch cannot fix.
+    let blockerCode: BulkReportCandidate["blocker_code"] = null;
+    if (overMax) {
+      blocker = `This case allows ${maxRounds} rounds and the file is Round ${round}. Raise the case's rounds (Round completed / case settings) or check the file.`;
+      blockerCode = "stage";
+    } else if (blocker) {
+      blockerCode = alreadyPublished
+        ? "already_published"
+        : expected != null && round > expected
+          ? "not_yet"
+          : "stage";
+    }
     const ctx = await resolveWizardBeforeContext(db, caseId, round, normalizeReportCompareModeInline(r.report_compare_mode));
     // Round 1: Before is the enrollment report — paired in the same batch, or a starting point.
     const needsBefore = round === 1;
     if (!blocker && !needsBefore && (!ctx.can_reuse || !ctx.prior_session_id)) {
+      blockerCode = ctx.reuse_blocked === "incomplete_source" ? "prior_incomplete" : "not_yet";
       blocker =
         ctx.reuse_blocked === "incomplete_source"
           ? "The previous round's PDF was incomplete — open this client's report wizard and upload a complete Before."
@@ -38267,6 +38286,7 @@ async function identifyBulkReportPdf(
       compare_mode: normalizeReportCompareModeInline(r.report_compare_mode),
       prior_report_date: ctx.report_date_after ?? null,
       blocker,
+      blocker_code: blockerCode,
       warnings,
     });
   }
@@ -85156,6 +85176,10 @@ function buildApp() {
           req.body?.enhance_with_claude === false
         ),
       };
+      // Bulk catch-up (several past rounds of one client in one upload): the newest round of the
+      // batch. Earlier rounds default to a silent publish (see assessOldRound).
+      const catchUpUntil = Number(req.body?.catch_up_until) || 0;
+      if (catchUpUntil > roundNumber && catchUpUntil <= ABSOLUTE_MAX_ROUNDS) options.catch_up_until = catchUpUntil;
       // Score update is opt-in per upload and only ever accepted for an incomplete print (below).
       const scoreUpdateRequested =
         req.body?.score_update === "true" || req.body?.score_update === true;

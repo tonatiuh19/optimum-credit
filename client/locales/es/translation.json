@@ -4402,7 +4402,9 @@
       "start_failed": "No se pudo iniciar",
       "needs_before": "Ronda 1: falta el Before",
       "pair_unclear": "No se puede emparejar",
-      "paired_before": "Usado como Before"
+      "paired_before": "Usado como Before",
+      "waiting_prior": "Esperando ronda anterior",
+      "published": "Publicado"
     },
     "reason": {
       "name_in_pdf": "Nombre en el reporte",
@@ -4436,7 +4438,10 @@
       "problems_other": "{{count}} requieren atención",
       "started": "{{count}} listos para revisar",
       "paired_one": "{{count}} reporte de inscripción emparejado",
-      "paired_other": "{{count}} reportes de inscripción emparejados"
+      "paired_other": "{{count}} reportes de inscripción emparejados",
+      "waiting_one": "{{count}} esperando una ronda anterior",
+      "waiting_other": "{{count}} esperando rondas anteriores",
+      "published": "{{count}} publicados"
     },
     "readingProgress": "Leyendo reportes {{done}} de {{total}}",
     "footerHint": "Los reportes confirmados quedan como borrador. Before = reporte de la ronda anterior (Ronda 1: el reporte de inscripción o el punto de partida).",
@@ -4469,7 +4474,14 @@
       "startingPointOn": "Punto de partida: este reporte es Before y After a la vez (Ronda 1 sin reporte anterior)."
     },
     "useRound": "Usar Ronda {{n}}",
-    "pickedNoCase": "Ese cliente no tiene un caso activo, así que no se puede iniciar un reporte. Revisa el cliente o elige otro."
+    "pickedNoCase": "Ese cliente no tiene un caso activo, así que no se puede iniciar un reporte. Revisa el cliente o elige otro.",
+    "recheck": "Volver a revisar",
+    "catchUp": {
+      "waiting": "Poniendo al día: publica primero la Ronda {{prev}}. Esta fila se desbloquea sola cuando la publiques, y la Ronda {{round}} usará ese reporte como su Before.",
+      "silent": "Las rondas pasadas se publican sin aviso; solo la ronda más nueva notifica al cliente.",
+      "missing": "Falta la Ronda {{missing}} en esta carga. Agrega el reporte de la Ronda {{missing}} para que la Ronda {{round}} pueda seguir."
+    },
+    "pendingBadge": "{{count}} reportes de tu carga en lote aún no se inician"
   },
   "reportExtension": {
     "title": "Enviar reporte a OFG (Chrome)",

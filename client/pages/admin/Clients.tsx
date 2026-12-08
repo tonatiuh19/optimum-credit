@@ -754,6 +754,8 @@ export default function AdminClients() {
     useAppSelector((s) => s.admin);
   const [roundImportOpen, setRoundImportOpen] = useState(false);
   const [bulkReportOpen, setBulkReportOpen] = useState(false);
+  // Rows of the bulk upload still to start (the batch survives moving around the CRM).
+  const bulkPending = useAppSelector((s) => s.reportBulk.rows.filter((r) => r.status !== "started" && r.status !== "published").length);
   /** Blocked view (CRC blocks / stalled); not shown to affiliates. */
   const [blockedView, setBlockedView] = useState<ClientBlockedValue>(null);
   const { labels } = useAppSelector((s) => s.prospects);
@@ -1082,6 +1084,11 @@ export default function AdminClients() {
               >
                 <FileStack className="w-4 h-4" />
                 {t("bulkReport.button")}
+                {bulkPending > 0 && (
+                  <span className="ml-0.5 rounded-full bg-primary-foreground px-1.5 text-[11px] font-bold text-primary" title={t("bulkReport.pendingBadge", { count: bulkPending })}>
+                    {bulkPending}
+                  </span>
+                )}
               </button>
             )}
             {user?.is_release_manager && (

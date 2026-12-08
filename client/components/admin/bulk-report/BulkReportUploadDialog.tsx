@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCheck, FileStack, Loader2, Play, ShieldCheck, UploadCloud } from "lucide-react";
+import { CheckCheck, FileStack, Loader2, Play, RefreshCw, ShieldCheck, UploadCloud } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import {
   confirmBulkReports,
   identifyBulkReport,
   removeBulkReportRow,
+  markBulkReportPublished,
   setBulkReportClient,
   setBulkReportConfirmed,
   setBulkReportStartingPoint,
@@ -26,6 +27,8 @@ import OfGReportWizard from "@/components/admin/OfgReportWizard";
 import { BulkReportRowCard } from "@/components/admin/bulk-report/BulkReportRowCard";
 
 const MAX_FILES = 40;
+/** PDFs of the current batch (not serializable, so outside Redux). */
+const BULK_REPORT_FILES = new Map<string, File>();
 /** Reading is light (text only); starting runs the full extract + Claude, so fewer at once. */
 const IDENTIFY_LANES = 3;
 const START_LANES = 2;
@@ -41,7 +44,9 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
   const dispatch = useAppDispatch();
   const { toast } = useToast();
   const rows = useAppSelector((s) => s.reportBulk.rows);
-  const files = useRef(new Map<string, File>());
+  // Module-level: files survive moving around the CRM (a catch-up can take an hour of reviews);
+  // only a full page reload drops them.
+  const files = useRef(BULK_REPORT_FILES);
   const [dragging, setDragging] = useState(false);
   const [starting, setStarting] = useState(false);
   const [review, setReview] = useState<BulkReportRow | null>(null);
@@ -77,20 +82,21 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
   // cannot be started — drop them (started rows stay so their review links remain).
   useEffect(() => {
     if (!open) return;
-    for (const r of rows) if (r.status !== "started" && !files.current.has(r.id)) dispatch(removeBulkReportRow(r.id));
+    for (const r of rows) if (r.status !== "started" && r.status !== "published" && !files.current.has(r.id)) dispatch(removeBulkReportRow(r.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Leaving the page while reports are reading / starting would lose the files.
+  // Reloading / closing the tab loses the PDFs of rows not started yet (and any work in progress).
+  const pending = rows.some((r) => r.status !== "started" && r.status !== "published");
   useEffect(() => {
-    if (!busy) return;
+    if (!busy && !pending) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [busy]);
+  }, [busy, pending]);
 
   const addFiles = (list: FileList | File[] | null) => {
     if (!list) return;
@@ -145,6 +151,7 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
           priorSessionId: c.prior_session_id,
           beforeFile,
           startingPoint: c.needs_before && !beforeFile && row.startingPoint,
+          catchUpUntil: ctx.catchUpUntil.get(c.client_id) ?? null,
         }),
       );
       // The enrollment file of a Round 1 pair was used as Before: drop it from the list.
@@ -168,7 +175,7 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
       toast({ title: t("bulkReport.waitTitle"), description: t("bulkReport.waitBody") });
       return;
     }
-    if (!v && rows.every((r) => r.status === "started")) {
+    if (!v && rows.every((r) => r.status === "started" || r.status === "published")) {
       dispatch(clearBulkReportRows());
       files.current.clear();
     }
@@ -176,6 +183,23 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
   };
 
   const reviewCand = review ? bulkRowCandidate(review) : null;
+
+  /** Re-read rows that may have changed (a round was published): blocked / waiting / to confirm. */
+  const recheck = (clientId?: number) => {
+    const ids = rows
+      .filter((r) => {
+        const st = bulkRowState(r, ctx);
+        const c = bulkRowCandidate(r);
+        return (["blocked", "waiting_prior", "to_confirm"] as string[]).includes(st) && (!clientId || c?.client_id === clientId);
+      })
+      .map((r) => r.id);
+    if (ids.length) void runWithConcurrency(ids, IDENTIFY_LANES, async (id) => {
+      const r = rows.find((x) => x.id === id);
+      const file = files.current.get(id);
+      if (r && file) await dispatch(identifyBulkReport({ rowId: id, file, clientId: r.clientId ?? undefined }));
+    });
+  };
+  const recheckable = counts.blocked + counts.waiting_prior;
 
   return (
     <>
@@ -242,8 +266,10 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
                     {counts.confirmed > 0 && <Chip tone="bg-accent/20 text-foreground">{t("bulkReport.summary.confirmed", { count: counts.confirmed })}</Chip>}
                     {counts.to_confirm > 0 && <Chip tone="bg-primary/10 text-primary">{t("bulkReport.summary.toConfirm", { count: counts.to_confirm })}</Chip>}
                     {counts.needs_client > 0 && <Chip tone="bg-primary/10 text-primary">{t("bulkReport.summary.needsClient", { count: counts.needs_client })}</Chip>}
+                    {counts.waiting_prior > 0 && <Chip tone="bg-muted text-muted-foreground">{t("bulkReport.summary.waiting", { count: counts.waiting_prior })}</Chip>}
                     {counts.paired_before > 0 && <Chip tone="bg-accent/20 text-foreground">{t("bulkReport.summary.paired", { count: counts.paired_before })}</Chip>}
                     {problems > 0 && <Chip tone="bg-destructive/10 text-destructive">{t("bulkReport.summary.problems", { count: problems })}</Chip>}
+                    {counts.published > 0 && <Chip tone="bg-accent text-accent-foreground">{t("bulkReport.summary.published", { count: counts.published })}</Chip>}
                     {counts.started > 0 && <Chip tone="bg-accent text-accent-foreground">{t("bulkReport.summary.started", { count: counts.started })}</Chip>}
                   </div>
                   {reading > 0 && (
@@ -264,6 +290,8 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
                         row={row}
                         state={bulkRowState(row, ctx)}
                         pairedFileName={pairName(row.id)}
+                        waitingFor={ctx.waiting.get(row.id) ?? null}
+                        missingRound={ctx.missingRound.get(row.id) ?? null}
                         locked={starting}
                         sameClientTwice={!!row.clientId && twice.has(row.clientId) && row.status !== "started" && !bulkRowCandidate(row)?.needs_before}
                         onToggleConfirm={() => dispatch(setBulkReportConfirmed({ id: row.id, confirmed: !row.confirmed }))}
@@ -287,6 +315,12 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
           {rows.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:px-6">
               <p className="text-xs text-muted-foreground sm:mr-auto">{t("bulkReport.footerHint")}</p>
+              {recheckable > 0 && (
+                <Button type="button" variant="ghost" size="sm" className="gap-1.5" disabled={busy} onClick={() => recheck()} data-testid="bulk-report-recheck">
+                  <RefreshCw className="h-4 w-4" />
+                  {t("bulkReport.recheck")}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -319,7 +353,13 @@ export function BulkReportUploadDialog({ open, onOpenChange }: { open: boolean; 
           maxRounds={reviewCand.max_rounds}
           compareMode={reviewCand.compare_mode}
           initialSessionId={review.sessionId}
-          onPublished={() => setReview(null)}
+          onPublished={() => {
+            // Publishing a round unlocks the next one of a catch-up: re-check that client's rows.
+            const cid = reviewCand.client_id;
+            dispatch(markBulkReportPublished(review.id));
+            setReview(null);
+            recheck(cid);
+          }}
         />
       )}
     </>

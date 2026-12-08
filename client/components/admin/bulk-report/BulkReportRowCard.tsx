@@ -1,9 +1,9 @@
-import { AlertTriangle, CheckCircle2, CircleDashed, Copy, ExternalLink, FileText, Flag, Link2, Loader2, RotateCcw, ShieldAlert, Sparkles, UserSearch, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, ExternalLink, FileText, Flag, Hourglass, Link2, Loader2, RotateCcw, ShieldAlert, Sparkles, UserSearch, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AdminClientListItem } from "@shared/api";
 import type { BulkReportRow } from "@/store/slices/reportBulkSlice";
-import { bulkRowCandidate, type BulkRowState } from "@/lib/bulkReportRow";
+import { bulkRoundFix, bulkRowCandidate, type BulkRowState } from "@/lib/bulkReportRow";
 import { Button } from "@/components/ui/button";
 import { ClientSearchPicker } from "@/components/ui/client-search-picker";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,7 @@ const TONE: Record<BulkRowState, string> = {
   incomplete: "border-destructive/40 bg-destructive/10 text-destructive",
   duplicate: "border-destructive/40 bg-destructive/10 text-destructive",
   blocked: "border-destructive/40 bg-destructive/10 text-destructive",
+  waiting_prior: "border-border bg-muted text-muted-foreground",
   needs_before: "border-primary/40 bg-primary/10 text-primary",
   pair_unclear: "border-destructive/40 bg-destructive/10 text-destructive",
   paired_before: "border-accent/50 bg-accent/15 text-foreground",
@@ -22,6 +23,7 @@ const TONE: Record<BulkRowState, string> = {
   confirmed: "border-accent/50 bg-accent/15 text-foreground",
   starting: "border-primary/40 bg-primary/10 text-primary",
   started: "border-accent/50 bg-accent/15 text-foreground",
+  published: "border-accent/50 bg-accent text-accent-foreground",
   start_failed: "border-destructive/40 bg-destructive/10 text-destructive",
 };
 
@@ -32,6 +34,7 @@ const ICON: Record<BulkRowState, typeof CheckCircle2> = {
   incomplete: ShieldAlert,
   duplicate: Copy,
   blocked: AlertTriangle,
+  waiting_prior: Hourglass,
   needs_before: Flag,
   pair_unclear: AlertTriangle,
   paired_before: Link2,
@@ -39,6 +42,7 @@ const ICON: Record<BulkRowState, typeof CheckCircle2> = {
   confirmed: CheckCircle2,
   starting: Loader2,
   started: Sparkles,
+  published: CheckCircle2,
   start_failed: AlertTriangle,
 };
 
@@ -56,6 +60,8 @@ export function BulkReportRowCard({
   locked,
   sameClientTwice,
   pairedFileName,
+  waitingFor,
+  missingRound,
   onToggleConfirm,
   onToggleStartingPoint,
   onUseRound,
@@ -69,6 +75,10 @@ export function BulkReportRowCard({
   state: BulkRowState;
   /** Round 1 pair: the other file (Before for this row, or the After this row is the Before of). */
   pairedFileName: string | null;
+  /** Catch-up: the earlier round (same client, this batch) that must be published first. */
+  waitingFor: number | null;
+  /** Catch-up with a hole: the round missing from this upload. */
+  missingRound: number | null;
   onToggleStartingPoint: () => void;
   /** Re-check this file as another round (file name had the wrong round). */
   onUseRound: (round: number) => void;
@@ -89,14 +99,14 @@ export function BulkReportRowCard({
   const r = row.result;
   const Icon = ICON[state];
   const others = (r?.candidates ?? []).filter((c) => c.client_id !== row.clientId);
-  const canEdit = !locked && !["starting", "started", "reading"].includes(state);
+  const canEdit = !locked && !["starting", "started", "published", "reading"].includes(state);
   const confirmable = ["to_confirm", "confirmed", "duplicate"].includes(state) && !sameClientTwice;
 
   return (
     <li
       className={cn(
         "group rounded-2xl border bg-card p-3 sm:p-4 shadow-sm transition-all duration-200 animate-in fade-in-0 slide-in-from-bottom-1",
-        state === "confirmed" || state === "started" ? "border-accent/50" : "border-border",
+        state === "confirmed" || state === "started" || state === "published" ? "border-accent/50" : "border-border",
       )}
       data-testid="bulk-report-row"
       data-state={state}
@@ -156,7 +166,15 @@ export function BulkReportRowCard({
               })}
             </Note>
           )}
-          {cand?.blocker && <Note tone="bad">{cand.blocker}</Note>}
+          {state === "waiting_prior" && waitingFor ? (
+            <Note tone="info">
+              {t("bulkReport.catchUp.waiting", { prev: waitingFor, round: cand?.round_number })} {t("bulkReport.catchUp.silent")}
+            </Note>
+          ) : missingRound ? (
+            <Note tone="bad">{t("bulkReport.catchUp.missing", { missing: missingRound, round: cand?.round_number })}</Note>
+          ) : (
+            cand?.blocker && <Note tone="bad">{cand.blocker}</Note>
+          )}
           {sameClientTwice && <Note tone="bad">{t("bulkReport.sameClientTwice")}</Note>}
           {state === "paired_before" && <Note tone="info">{t("bulkReport.round1.isBefore", { file: pairedFileName ?? "" })}</Note>}
           {cand?.needs_before && pairedFileName && state !== "paired_before" && (
@@ -170,7 +188,7 @@ export function BulkReportRowCard({
             <Note tone="info">{r?.candidates.length ? t("bulkReport.notSure") : t("bulkReport.noMatch")}</Note>
           )}
           {row.error && <Note tone="bad">{row.error}</Note>}
-          {cand?.warnings.map((w) => (
+          {cand?.warnings.filter((w) => state !== "waiting_prior" || !/^File name says Round/.test(w)).map((w) => (
             <Note key={w} tone="warn">
               {w}
             </Note>
@@ -217,9 +235,9 @@ export function BulkReportRowCard({
             {t("bulkReport.otherClient")}
           </Button>
         )}
-        {canEdit && cand?.expected_round && cand.expected_round !== cand.round_number && (
-          <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => onUseRound(cand.expected_round!)} data-testid="bulk-report-use-round">
-            {t("bulkReport.useRound", { n: cand.expected_round })}
+        {canEdit && bulkRoundFix(row) && (
+          <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={() => onUseRound(bulkRoundFix(row)!)} data-testid="bulk-report-use-round">
+            {t("bulkReport.useRound", { n: bulkRoundFix(row) })}
           </Button>
         )}
         {(state === "read_failed" || state === "start_failed") && !locked && (
@@ -228,7 +246,7 @@ export function BulkReportRowCard({
             {t("bulkReport.retry")}
           </Button>
         )}
-        {state !== "started" && state !== "starting" && !locked && (
+        {state !== "started" && state !== "published" && state !== "starting" && !locked && (
           <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onRemove} aria-label={t("bulkReport.remove")}>
             <X className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t("bulkReport.remove")}</span>

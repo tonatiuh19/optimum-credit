@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { BulkReportIdentifyResult, BulkReportCandidate } from "@shared/api";
 import type { BulkReportRow } from "@/store/slices/reportBulkSlice";
-import { bulkBatchContext, bulkRowState, bulkRowsToStart } from "./bulkReportRow";
+import { bulkBatchContext, bulkRoundFix, bulkRowState, bulkRowsToStart } from "./bulkReportRow";
 
 const cand = (p: Partial<BulkReportCandidate> = {}): BulkReportCandidate => ({
   client_id: 1, case_id: 10, name: "Jane Doe", score: 90, reasons: ["name_in_pdf"], pipeline_stage: "round_3",
   max_rounds: 5, round_number: 3, expected_round: 3, prior_session_id: 99, needs_before: false, preferred_language: "en", compare_mode: "chain",
-  prior_report_date: null, blocker: null, warnings: [], ...p,
+  prior_report_date: null, blocker: null, blocker_code: null, warnings: [], ...p,
 });
 const result = (p: Partial<BulkReportIdentifyResult> = {}): BulkReportIdentifyResult => ({
   file: { name: "R3_Jane Doe.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: null, pages: 10, file_round: 3 },
@@ -77,5 +77,77 @@ describe("bulk report row state", () => {
       expect(bulkRowState(rows[0], ctx)).toBe("pair_unclear");
       expect(bulkRowState(rows[1], ctx)).toBe("pair_unclear");
     });
+  });
+});
+
+describe("catch-up (several past rounds of one client)", () => {
+  const rn = (id: string, round: number, p: Partial<BulkReportCandidate> = {}, rowP: Partial<BulkReportRow> = {}) =>
+    row({ id, result: result({ candidates: [cand({ round_number: round, ...p })] }), ...rowP });
+  const notYet = { blocker: "Round 7 is not available yet", blocker_code: "not_yet" as const, prior_session_id: null };
+
+  it("later rounds wait for the earlier one instead of showing as a problem", () => {
+    const rows = [rn("r6", 6), rn("r7", 7, notYet), rn("r8", 8, notYet)];
+    const ctx = bulkBatchContext(rows);
+    expect(bulkRowState(rows[1], ctx)).toBe("waiting_prior");
+    expect(ctx.waiting.get("r8")).toBe(7);
+    expect(ctx.catchUpUntil.get(1)).toBe(8);
+    expect(bulkRowsToStart(rows.map((r) => ({ ...r, confirmed: true })), ctx).map((r) => r.id)).toEqual(["r6"]);
+  });
+
+  it("a published round keeps the chain going and is not pending", () => {
+    const rows = [rn("r1", 1, {}, { status: "published" }), rn("r2", 2, notYet)];
+    const ctx = bulkBatchContext(rows);
+    expect(bulkRowState(rows[0], ctx)).toBe("published");
+    expect(bulkRowState(rows[1], ctx)).toBe("waiting_prior");
+  });
+
+  it("a started round still holds the chain (it is being published)", () => {
+    const rows = [rn("r1", 1, {}, { status: "started" }), rn("r2", 2, notYet)];
+    expect(bulkRowState(rows[1], bulkBatchContext(rows))).toBe("waiting_prior");
+  });
+
+  it("a hole in the chain blocks the next round and names the missing one", () => {
+    const rows = [rn("r1", 1), rn("r3", 3, notYet), rn("r4", 4, notYet)];
+    const ctx = bulkBatchContext(rows);
+    expect(bulkRowState(rows[1], ctx)).toBe("blocked");
+    expect(ctx.missingRound.get("r3")).toBe(2);
+    // R4 cannot progress either: R3 is stuck.
+    expect(bulkRowState(rows[2], ctx)).toBe("blocked");
+    expect(ctx.missingRound.get("r4")).toBe(3);
+  });
+
+  it("an earlier row blocked for a real reason does not make later rows wait", () => {
+    const rows = [rn("r6", 6, { blocker: "Round 6 already has a published report", blocker_code: "already_published" }), rn("r7", 7, notYet)];
+    const ctx = bulkBatchContext(rows);
+    expect(bulkRowState(rows[1], ctx)).toBe("blocked");
+  });
+
+  it("a not-yet round with no earlier file in the batch is a real block", () => {
+    const rows = [rn("r7", 7, notYet)];
+    expect(bulkRowState(rows[0], bulkBatchContext(rows))).toBe("blocked");
+  });
+
+  it("'Use Round N' only for a naming slip, never for a future round", () => {
+    const slip = row({
+      result: result({
+        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-03", pages: 9, file_round: 1 },
+        candidates: [cand({ round_number: 1, expected_round: 2, prior_report_date: "2026-11-01" })],
+      }),
+    });
+    expect(bulkRoundFix(slip)).toBe(2);
+    const future = row({
+      result: result({
+        file: { name: "R7_Ashley.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-11-04", pages: 9, file_round: 7 },
+        candidates: [cand({ round_number: 7, expected_round: 1, prior_report_date: null, ...notYet })],
+      }),
+    });
+    expect(bulkRoundFix(future)).toBeNull();
+    const oldPull = row({
+      result: result({
+        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-10-01", pages: 9, file_round: 1 },
+        candidates: [cand({ round_number: 1, expected_round: 2, prior_report_date: "2026-11-01" })],
+      }),
+    });
+    expect(bulkRoundFix(oldPull)).toBeNull();
   });
 });

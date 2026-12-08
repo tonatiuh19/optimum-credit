@@ -2196,6 +2196,11 @@ export interface OfGReportWizardOptions {
    * both Before and After. Scores and items to dispute, no comparison.
    */
   starting_point?: boolean;
+  /**
+   * Bulk catch-up: this draft is one of several past rounds uploaded together; the value is the
+   * newest round of that upload. Publishing defaults to silent (no client / partner message).
+   */
+  catch_up_until?: number;
 }
 
 export interface OfGWinRow {
@@ -3290,6 +3295,11 @@ export interface BulkReportCandidate {
   prior_report_date: string | null;
   /** Blocks a bulk start (open the client's report wizard instead). */
   blocker: string | null;
+  /**
+   * not_yet = an earlier round must be published first (a catch-up batch unlocks it in order);
+   * already_published / stage / prior_incomplete = the batch cannot fix it.
+   */
+  blocker_code: "not_yet" | "already_published" | "stage" | "prior_incomplete" | null;
   /** Worth a look but does not block (round in file name differs, open draft, same date as last round…). */
   warnings: string[];
 }

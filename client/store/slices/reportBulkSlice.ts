@@ -15,6 +15,7 @@ export type BulkReportRowStatus =
   | "identify_failed"
   | "starting"
   | "started"
+  | "published"
   | "start_failed";
 
 export interface BulkReportRow {
@@ -75,6 +76,8 @@ export const startBulkReport = createAsyncThunk<
     beforeFile?: File | null;
     /** Round 1 with one report. */
     startingPoint?: boolean;
+    /** Catch-up: newest round of this client in the batch (earlier rounds publish silently). */
+    catchUpUntil?: number | null;
   },
   { rejectValue: string }
 >("reportBulk/start", async (args, { rejectWithValue }) => {
@@ -99,6 +102,7 @@ export const startBulkReport = createAsyncThunk<
   }
   fd.append("after_pdf", args.file);
   fd.append("round_number", String(args.roundNumber));
+  if (args.catchUpUntil && args.catchUpUntil > args.roundNumber) fd.append("catch_up_until", String(args.catchUpUntil));
   fd.append("enhance_with_claude", "true");
   if (args.spanish) fd.append("spanish", "true");
   try {
@@ -127,6 +131,10 @@ const reportBulkSlice = createSlice({
       for (const r of action.payload) {
         state.rows.push({ ...r, status: "queued", result: null, clientId: null, roundNumber: null, confirmed: false, startingPoint: false, sessionId: null, error: null });
       }
+    },
+    /** The draft started from this row was published from the bulk dialog. */
+    markBulkReportPublished(state, action: PayloadAction<string>) {
+      patch(state, action.payload, { status: "published" });
     },
     removeBulkReportRow(state, action: PayloadAction<string>) {
       state.rows = state.rows.filter((r) => r.id !== action.payload);
@@ -179,6 +187,7 @@ const reportBulkSlice = createSlice({
 export const {
   addBulkReportRows,
   removeBulkReportRow,
+  markBulkReportPublished,
   clearBulkReportRows,
   setBulkReportRowStatus,
   setBulkReportConfirmed,

@@ -608,12 +608,20 @@ async function writeAppVersion(deployVersion: string): Promise<void> {
 }
 
 async function main() {
-  // `npm run deploy:stamp-version -- 1.2.12`: only record the version (deploy already live).
+  // `npm run deploy:stamp-version -- 1.2.12 [--no-release-notes]`: the deploy is already live (e.g.
+  // the CLI timed out but Vercel finished) — run the same after-deploy steps: version, git tag,
+  // held-report self-heal, "is live" notice and the Slack "What's new".
   if (process.argv[2] === "--stamp-only") {
     const v = normalizeVersion(process.argv[3] || "");
-    if (!v) throw new Error("Usage: npm run deploy:stamp-version -- <version>");
+    if (!v) throw new Error("Usage: npm run deploy:stamp-version -- <version> [--no-release-notes]");
+    silentReleaseNotes = process.argv.includes("--no-release-notes");
     await writeAppVersion(v);
     console.log(`✅ app_version set to ${v}.`);
+    await tagRelease(v);
+    await selfHealHeldReports();
+    await notify(`🎉 <b>${projectName} ${v} is live.</b>`);
+    stage = "release notes";
+    await announceRelease(v);
     return;
   }
   installInterruptCleanup();

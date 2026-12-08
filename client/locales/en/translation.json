@@ -4402,7 +4402,9 @@
       "start_failed": "Failed to start",
       "needs_before": "Round 1: needs Before",
       "pair_unclear": "Can't pair",
-      "paired_before": "Used as Before"
+      "paired_before": "Used as Before",
+      "waiting_prior": "Waiting for earlier round",
+      "published": "Published"
     },
     "reason": {
       "name_in_pdf": "Name in report",
@@ -4436,7 +4438,10 @@
       "problems_other": "{{count}} need attention",
       "started": "{{count}} ready for review",
       "paired_one": "{{count}} enrollment report paired",
-      "paired_other": "{{count}} enrollment reports paired"
+      "paired_other": "{{count}} enrollment reports paired",
+      "waiting_one": "{{count}} waiting for an earlier round",
+      "waiting_other": "{{count}} waiting for earlier rounds",
+      "published": "{{count}} published"
     },
     "readingProgress": "Reading reports {{done}} of {{total}}",
     "footerHint": "Confirmed reports start as drafts. Before = last round's report (Round 1: the enrollment report or the starting point).",
@@ -4469,7 +4474,14 @@
       "startingPointOn": "Starting point: this report is both Before and After (Round 1 with no earlier report)."
     },
     "useRound": "Use Round {{n}}",
-    "pickedNoCase": "That client has no active case, so a report can't be started for them. Check the client or pick another one."
+    "pickedNoCase": "That client has no active case, so a report can't be started for them. Check the client or pick another one.",
+    "recheck": "Re-check",
+    "catchUp": {
+      "waiting": "Catching up: publish Round {{prev}} first. This row unlocks automatically after you publish it, and Round {{round}} will use that report as its Before.",
+      "silent": "Past rounds publish silently; only the newest round notifies the client.",
+      "missing": "Round {{missing}} is missing from this upload. Add the Round {{missing}} report so Round {{round}} can follow it."
+    },
+    "pendingBadge": "{{count}} reports in your bulk upload are not started yet"
   },
   "reportExtension": {
     "title": "Send report to OFG (Chrome)",
