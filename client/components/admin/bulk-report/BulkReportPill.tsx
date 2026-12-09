@@ -98,7 +98,15 @@ export function BulkReportPill({
             aria-label={t("bulkReport.pill.open")}
             onPointerDown={(e) => {
               start.current = { x: e.clientX, y: e.clientY, moved: false };
-              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              // Keep the drag going outside the pill (not every browser / test DOM has it).
+              const el = e.currentTarget as HTMLElement;
+              if (typeof el.setPointerCapture === "function") {
+                try {
+                  el.setPointerCapture(e.pointerId);
+                } catch {
+                  /* pointer already released */
+                }
+              }
             }}
             onPointerMove={(e) => {
               const s = start.current;
