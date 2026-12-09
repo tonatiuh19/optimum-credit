@@ -71,3 +71,25 @@ describe("bulk report upload — report date (all report types)", () => {
     expect(bulkReportDateIso("13/45/2026", "")).toBeNull();
   });
 });
+
+describe("bulk report upload — file name edge cases", () => {
+  it.each([
+    ["r3_jane doe.pdf", 3],
+    ["R03_Jane Doe.pdf", 3],
+    ["Round 3 - Jane Doe.pdf", 3],
+    ["Jane Doe R3.pdf", 3],
+    ["Jane_Doe_R12_Ultra 4K 3B Report.pdf", 12],
+    ["R3_Jane Doe", 3],
+    ["Jane Doe.pdf", null],
+    ["R0_Jane Doe.pdf", null],
+    ["R99_Jane Doe.pdf", null],
+    ["Report 2026-11-03.pdf", null],
+    ["Ultra 4K 3B Report.pdf", null],
+  ])("%s → round %s", (name, round) => {
+    expect(bulkReportFileNameHints(name).round).toBe(round);
+  });
+  it("accents and punctuation are normalized; provider words are ignored", () => {
+    expect(bulkReportFileNameHints("R2_José Peña-Núñez (copy).pdf").tokens).toEqual(["jose", "pena", "nunez"]);
+    expect(bulkReportFileNameHints("R2_SmartCredit Ultra 4K 3B Report.pdf").tokens).toEqual([]);
+  });
+});

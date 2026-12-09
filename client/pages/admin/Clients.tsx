@@ -77,7 +77,7 @@ import { LabelChips } from "@/components/admin/LabelChips";
 import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
 import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
 import { RoundImportDialog } from "@/components/admin/RoundImportDialog";
-import { BulkReportUploadDialog } from "@/components/admin/bulk-report/BulkReportUploadDialog";
+import { setBulkReportOpen } from "@/store/slices/reportBulkSlice";
 import { BULK_REPORT_UPLOAD_ENABLED } from "@/lib/featureFlags";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import ClientReferrersEditor, {
@@ -755,7 +755,6 @@ export default function AdminClients() {
   const { clients, clientsPagination, clientsLoading, clientsExporting, clientBlockedCounts } =
     useAppSelector((s) => s.admin);
   const [roundImportOpen, setRoundImportOpen] = useState(false);
-  const [bulkReportOpen, setBulkReportOpen] = useState(false);
   // Rows of the bulk upload still to start (the batch survives moving around the CRM).
   const bulkPending = useAppSelector((s) => s.reportBulk.rows.filter((r) => r.status !== "started" && r.status !== "published").length);
   /** Blocked view (CRC blocks / stalled); not shown to affiliates. */
@@ -1081,7 +1080,7 @@ export default function AdminClients() {
               BULK_REPORT_UPLOAD_ENABLED ? (
                 <button
                   type="button"
-                  onClick={() => setBulkReportOpen(true)}
+                  onClick={() => dispatch(setBulkReportOpen(true))}
                   className="inline-flex items-center gap-2 h-9 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-medium shadow-sm hover:bg-primary/90 transition-colors"
                   data-testid="bulk-report-open"
                 >
@@ -1508,7 +1507,6 @@ export default function AdminClients() {
       {user?.is_release_manager && (
         <RoundImportDialog open={roundImportOpen} onOpenChange={setRoundImportOpen} onApplied={() => loadClients(1)} />
       )}
-      {BULK_REPORT_UPLOAD_ENABLED && !isAffiliate && user?.role !== "underwriter" && <BulkReportUploadDialog open={bulkReportOpen} onOpenChange={setBulkReportOpen} />}
       {!isAffiliate && (
         <ClientBlockedFilter value={blockedView} onChange={setBlockedView} counts={clientBlockedCounts} />
       )}

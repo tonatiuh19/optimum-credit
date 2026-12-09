@@ -1,20 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { BulkReportIdentifyResult, BulkReportCandidate } from "@shared/api";
 import type { BulkReportRow } from "@/store/slices/reportBulkSlice";
+/** Account reads finished (a created draft is reviewable). */
+const READY = { ready: true, pending: false, failed: false, elapsedSec: 60, checkedAt: 0 };
 import { bulkBatchContext, bulkRoundFix, bulkRowState, bulkRowsToStart } from "./bulkReportRow";
 
 const cand = (p: Partial<BulkReportCandidate> = {}): BulkReportCandidate => ({
   client_id: 1, case_id: 10, name: "Jane Doe", score: 90, reasons: ["name_in_pdf"], pipeline_stage: "round_3",
   max_rounds: 5, round_number: 3, expected_round: 3, prior_session_id: 99, needs_before: false, preferred_language: "en", compare_mode: "chain",
-  prior_report_date: null, blocker: null, blocker_code: null, warnings: [], ...p,
+  prior_report_date: null, blocker: null, blocker_code: null, open_draft_id: null, latest_report_date: null, warnings: [], ...p,
 });
 const result = (p: Partial<BulkReportIdentifyResult> = {}): BulkReportIdentifyResult => ({
   file: { name: "R3_Jane Doe.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: null, pages: 10, file_round: 3 },
-  complete: true, incomplete_reason: null, duplicate: null, candidates: [cand()], sure: true, picked_client_missing: false, ...p,
+  complete: true, incomplete_reason: null, duplicate: null, candidates: [cand()], sure: true, picked_client_missing: false, possibly_incomplete: null, inactive_matches: [], ...p,
 });
 const row = (p: Partial<BulkReportRow> = {}): BulkReportRow => ({
   id: "a", fileName: "R3_Jane Doe.pdf", byteSize: 1, status: "identified", result: result(), clientId: 1,
-  roundNumber: 3, confirmed: false, startingPoint: false, sessionId: null, error: null, ...p,
+  roundNumber: 3, confirmed: false, startingPoint: false, sessionId: null, error: null, reads: READY, ...p,
 });
 
 describe("bulk report row state", () => {
@@ -125,6 +127,23 @@ describe("catch-up (several past rounds of one client)", () => {
   it("a not-yet round with no earlier file in the batch is a real block", () => {
     const rows = [rn("r7", 7, notYet)];
     expect(bulkRowState(rows[0], bulkBatchContext(rows))).toBe("blocked");
+  });
+
+  it("old files of a client already past them never offer 'Use Round N' (Kacey: R5 from May, latest Dec)", () => {
+    const old = row({
+      result: result({
+        file: { name: "R5_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-05-08", pages: 9, file_round: 5 },
+        candidates: [cand({ max_rounds: 24, round_number: 5, expected_round: 12, prior_report_date: "2026-04-08", latest_report_date: "2026-11-03", blocker: "x", blocker_code: "already_published" })],
+      }),
+    });
+    expect(bulkRoundFix(old)).toBeNull();
+    const fresh = row({
+      result: result({
+        file: { name: "R11_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-05", pages: 9, file_round: 11 },
+        candidates: [cand({ max_rounds: 24, round_number: 11, expected_round: 12, prior_report_date: "2026-10-03", latest_report_date: "2026-11-03", blocker: "x", blocker_code: "already_published" })],
+      }),
+    });
+    expect(bulkRoundFix(fresh)).toBe(12);
   });
 
   it("'Use Round N' only for a naming slip, never for a future round", () => {

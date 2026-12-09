@@ -9229,6 +9229,10 @@ paths:
                         round_number: { type: integer }
                         prior_session_id: { type: integer, nullable: true }
                         needs_before: { type: boolean, description: "Round 1: Before is the enrollment report (pair in batch) or starting point" }
+                        expected_round: { type: integer, nullable: true, description: "Client's next report round" }
+                        blocker_code: { type: string, nullable: true, enum: [not_yet, already_published, stage, over_max, prior_incomplete] }
+                        open_draft_id: { type: integer, nullable: true }
+                        latest_report_date: { type: string, nullable: true, description: "Report date of the newest published round" }
                         preferred_language: { type: string, enum: [en, es] }
                         compare_mode: { type: string, enum: [baseline, chain] }
                         prior_report_date: { type: string, nullable: true }

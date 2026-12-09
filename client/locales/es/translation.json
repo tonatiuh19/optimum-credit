@@ -4398,13 +4398,15 @@
       "to_confirm": "Confirma la coincidencia",
       "confirmed": "Confirmado",
       "starting": "Iniciando…",
-      "started": "Listo para revisar",
+      "started": "Borrador listo",
       "start_failed": "No se pudo iniciar",
       "needs_before": "Ronda 1: falta el Before",
       "pair_unclear": "No se puede emparejar",
       "paired_before": "Usado como Before",
       "waiting_prior": "Esperando ronda anterior",
-      "published": "Publicado"
+      "published": "Publicado",
+      "confirmedWaiting": "Confirmado · esperando",
+      "preparing": "Preparando"
     },
     "reason": {
       "name_in_pdf": "Nombre en el reporte",
@@ -4446,9 +4448,9 @@
     "readingProgress": "Leyendo reportes {{done}} de {{total}}",
     "footerHint": "Los reportes confirmados quedan como borrador. Before = reporte de la ronda anterior (Ronda 1: el reporte de inscripción o el punto de partida).",
     "confirmAllSure": "Confirmar todas las coincidencias seguras ({{count}})",
-    "start_one": "Iniciar {{count}} reporte",
-    "start_other": "Iniciar {{count}} reportes",
-    "starting": "Iniciando reportes…",
+    "start_one": "Crear {{count}} borrador",
+    "start_other": "Crear {{count}} borradores",
+    "starting": "Creando borradores…",
     "startedToast_one": "{{count}} reporte listo para revisar",
     "startedToast_other": "{{count}} reportes listos para revisar",
     "startedHint": "Abre cada uno para revisar y Aprobar y enviar.",
@@ -4483,7 +4485,172 @@
     },
     "pendingBadge": "{{count}} reportes de tu carga en lote aún no se inician",
     "comingSoon": "Próximamente",
-    "comingSoonHint": "La carga en lote se está terminando. Por ahora sube cada reporte desde el cliente: Reportes → Generar."
+    "comingSoonHint": "La carga en lote se está terminando. Por ahora sube cada reporte desde el cliente: Reportes → Generar.",
+    "safeShort": "Desde aquí no se envía nada a los clientes. Cada reporte pasa por revisión y Aprobar y enviar.",
+    "addMore": "Agregar más PDFs (quedan {{left}})",
+    "review": "Revisar",
+    "matchedBy": "coincide por {{reasons}}",
+    "recheckHint": "Volver a leer todos los archivos (úsalo después de publicar una ronda en otra parte del CRM).",
+    "steps": {
+      "upload": {
+        "title": "Subir",
+        "help": "Suelta los nuevos reportes After de cualquier cliente y ronda (hasta 40). Nómbralos como R3_Jane Doe.pdf si puedes; el CRM también lee el nombre dentro de cada reporte."
+      },
+      "check": {
+        "title": "Revisar",
+        "help": "Cada cliente tiene una tarjeta con sus rondas en orden. Lee las notas de cada archivo, corrige lo que esté en rojo y presiona Confirmar en el cliente (un clic cubre todas sus rondas)."
+      },
+      "create": {
+        "title": "Crear borradores",
+        "help": "Los borradores se crean solos en cuanto confirmas (aprox. un minuto cada uno, dos a la vez) y luego se leen las cuentas. Deja esta pestaña abierta mientras diga Creando."
+      },
+      "review": {
+        "title": "Revisar y publicar",
+        "help": "Presiona Revisar siguiente. Cada borrador se abre en el asistente de reportes de siempre: revísalo y Publica. El siguiente se abre solo, y una puesta al día continúa sola con la siguiente ronda del cliente."
+      }
+    },
+    "how": {
+      "title": "Cómo funciona",
+      "match": {
+        "title": "Quién y qué ronda",
+        "body": "El CRM lee el nombre del cliente dentro del reporte y el nombre del archivo (R3_Jane Doe.pdf = Ronda 3). Nunca adivina si no está seguro: tú eliges el cliente."
+      },
+      "order": {
+        "title": "Las rondas van en orden",
+        "body": "Cada ronda se compara con la ronda anterior publicada, así que la Ronda 5 solo empieza cuando la Ronda 4 está publicada. Sube varias rondas de un cliente juntas y corren en orden. Los borradores se crean en cuanto confirmas."
+      },
+      "round1": {
+        "title": "Ronda 1",
+        "body": "La Ronda 1 se compara con el reporte de inscripción. Suéltalos juntos (se emparejan por fecha), o marca el reporte como punto de partida si el cliente no tiene un reporte anterior."
+      },
+      "safe": {
+        "title": "Desde aquí no sale nada",
+        "body": "Los borradores son solo borradores. Tú revisas y Publicas cada uno y luego espera Aprobar y enviar como siempre. Las rondas pasadas de una puesta al día se publican sin aviso; solo la más nueva notifica al cliente."
+      }
+    },
+    "footer": {
+      "step1": "Agrega los reportes para empezar.",
+      "step2": "Confirma cada cliente (o Confirmar todas las coincidencias seguras) para continuar.",
+      "step3": "Listo para crear los borradores.",
+      "step4": "Todos los borradores están en revisión."
+    },
+    "unassigned": {
+      "title_one": "{{count}} archivo sin cliente",
+      "title_other": "{{count}} archivos sin cliente",
+      "hint": "Elige una sugerencia o busca al cliente."
+    },
+    "client": {
+      "next": "Siguiente reporte: Ronda {{round}}",
+      "noNext": "Esta etapa aún no acepta reportes",
+      "files_one": "{{count}} archivo",
+      "files_other": "{{count}} archivos",
+      "catchUp": "Puesta al día",
+      "catchUpHint": "Varias rondas de este cliente: se crean y publican en orden. Las rondas pasadas se publican sin aviso; solo la más nueva notifica al cliente.",
+      "confirmAll": "Confirmar las {{count}}"
+    },
+    "timeline": {
+      "label": "Rondas",
+      "in_crm": "Ya en el CRM",
+      "published": "Publicada",
+      "draft": "Borrador listo",
+      "confirmed": "Confirmada",
+      "ready": "Por confirmar",
+      "waiting": "Esperando la ronda anterior",
+      "missing": "Falta en esta carga",
+      "problem": "Requiere atención",
+      "reading": "Leyendo"
+    },
+    "queue": {
+      "progress": "{{done}} de {{total}} publicados",
+      "creating_one": "Creando {{count}} borrador…",
+      "creating_other": "Creando {{count}} borradores…",
+      "ready_one": "{{count}} borrador listo para revisar.",
+      "ready_other": "{{count}} borradores listos para revisar.",
+      "empty": "Nada que revisar por ahora. Los nuevos borradores aparecen aquí en cuanto se crean.",
+      "next": "Revisar siguiente: {{name}} · R{{round}}",
+      "publishedToast": "{{name}} · Ronda {{round}} publicada",
+      "publishedHint": "Ahora espera Aprobar y enviar. El siguiente borrador se abre solo."
+    },
+    "why": {
+      "readFailed": "No se pudo leer este PDF ({{error}}). Reintenta o vuelve a guardar el reporte como PDF.",
+      "startFailed": "No se pudo crear el borrador: {{error}}",
+      "incomplete": "Este PDF se guardó antes de que cargaran todas las cuentas. Abre el reporte otra vez, espera a que se vean todas, guárdalo como PDF y súbelo de nuevo.",
+      "pickedNoCase": "Ese cliente no tiene un caso activo, así que no se puede crear el reporte. Revisa el cliente o elige otro.",
+      "notSure": "No es seguro de qué cliente es. Elige una sugerencia o busca.",
+      "noMatch": "Ningún cliente coincide con este reporte. Busca al cliente.",
+      "duplicate": "Este mismo archivo ya se subió para {{name}} (Ronda {{round}}). Confirma solo si es intencional.",
+      "waiting": "Espera a la Ronda {{prev}}. Cuando la Ronda {{prev}} esté publicada, esta se crea sola y se compara con ella.",
+      "needsBefore": "La Ronda 1 se compara con el reporte de inscripción. Agrega ese PDF a esta carga (se empareja por fecha), o usa este reporte como punto de partida si el cliente no tiene un reporte anterior.",
+      "pairUnclear": "Dos archivos de Ronda 1 con la misma fecha o sin fecha. Deja solo el reporte de inscripción y el reporte nuevo.",
+      "isBefore": "Reporte de inscripción: se usa como Before de la Ronda 1 de este cliente.",
+      "draftReady": "Borrador creado. Presiona Revisar para verlo y Publicar.",
+      "published": "Publicado. Ahora espera Aprobar y enviar (el cliente aún no lo recibe).",
+      "missing": "Falta la Ronda {{missing}} en esta carga. Agrega el reporte de la Ronda {{missing}} para que la Ronda {{round}} pueda seguir.",
+      "alreadyPublished": "La Ronda {{round}} ya está publicada para este cliente. Si es un reporte más nuevo, el nombre del archivo puede tener la ronda equivocada.",
+      "overMax": "Este caso permite {{max}} rondas y este archivo es la Ronda {{round}}. Primero sube las rondas del caso o revisa el nombre del archivo.",
+      "priorIncomplete": "El reporte de la ronda anterior estaba incompleto. Abre el asistente de reportes del cliente y sube un Before completo.",
+      "notYet": "El siguiente reporte de este cliente es la Ronda {{next}}. Agrega juntos los reportes de la Ronda {{next}} a la Ronda {{round}}, o revisa el nombre del archivo.",
+      "stage": "La etapa de este cliente ({{stage}}) aún no acepta reportes.",
+      "sameRoundTwice": "Otro archivo de esta carga también es la Ronda {{round}} de este cliente. Quita uno.",
+      "namingSlip": "El archivo dice Ronda {{file}}, pero el reporte es más nuevo que esa ronda. Si en realidad es la Ronda {{round}}, presiona Usar Ronda {{round}}.",
+      "openDraft": "Ya hay un borrador sin terminar de la Ronda {{round}} para este cliente. Esta carga crea uno nuevo.",
+      "olderDate": "La fecha del reporte {{date}} no es más nueva que la del reporte anterior ({{prior}}). Asegúrate de que sea el reporte nuevo.",
+      "fileRound": "El nombre del archivo dice Ronda {{file}}; será la Ronda {{round}}.",
+      "startingPoint": "Punto de partida: este reporte es Before y After a la vez (Ronda 1, sin reporte anterior).",
+      "preparing": "Borrador creado. Se están leyendo las cuentas (normalmente 1–3 minutos); entra a la cola de revisión cuando esté listo.",
+      "preparingSlow": "Este reporte está tardando más en leerse ({{min}} min). Estará listo más tarde; puedes seguir con los demás.",
+      "readsFailed": "La lectura de cuentas tuvo un problema. Abre Revisar: el asistente muestra qué pasó y permite reintentar.",
+      "possiblyIncomplete": "Este reporte pudo guardarse antes de que cargaran todas las cuentas ({{detail}}). Revísalo antes de confirmar; la lectura de cuentas lo confirma de todos modos.",
+      "inactiveMatch": "Este reporte es de {{name}} ({{status}}), que no tiene un caso activo, así que no se puede crear el reporte. Reactiva el caso primero o elige otro cliente.",
+      "alsoInactive": "También hay un cliente {{status}} con este nombre: {{name}}. Asegúrate de que sea la persona correcta."
+    },
+    "minimize": "Minimizar",
+    "minimizeHint": "Sigue trabajando en cualquier parte del CRM; esto continúa en la esquina.",
+    "clearBatch": "Limpiar carga",
+    "pill": {
+      "title": "Carga en lote",
+      "open": "Abrir carga en lote",
+      "review": "Revisar ahora",
+      "soundOn": "Activar sonidos",
+      "soundOff": "Silenciar sonidos",
+      "listTitle": "Clientes en esta carga",
+      "more": "+{{count}} más",
+      "noClient": "Sin cliente",
+      "dragHint": "Arrástralo para moverlo a otra esquina.",
+      "reading_one": "Leyendo {{count}} archivo…",
+      "reading_other": "Leyendo {{count}} archivos…",
+      "creating_one": "Creando {{count}} borrador…",
+      "creating_other": "Creando {{count}} borradores…",
+      "ready_one": "{{count}} listo para revisar",
+      "ready_other": "{{count}} listos para revisar",
+      "attention_one": "{{count}} te necesita",
+      "attention_other": "{{count}} te necesitan",
+      "waiting": "{{done}} de {{total}} publicados · esperando",
+      "done": "Los {{done}} publicados",
+      "idle": "{{done}} de {{total}} publicados",
+      "line": {
+        "attention_one": "{{count}} requiere atención",
+        "attention_other": "{{count}} requieren atención",
+        "ready_one": "{{count}} listo",
+        "ready_other": "{{count}} listos",
+        "done": "Listo",
+        "progress": "{{done}}/{{total}}",
+        "unassigned_one": "{{count}} archivo",
+        "unassigned_other": "{{count}} archivos"
+      },
+      "preparing_one": "Preparando {{count}} borrador…",
+      "preparing_other": "Preparando {{count}} borradores…"
+    },
+    "toast": {
+      "readyOne": "{{name}} · R{{round}} está listo para revisar",
+      "readyMany": "{{count}} borradores están listos para revisar",
+      "readyBody": "Revísalo ahora o sigue trabajando: espera en la esquina.",
+      "doneTitle_one": "Carga en lote completa: {{count}} reporte publicado",
+      "doneTitle_other": "Carga en lote completa: {{count}} reportes publicados",
+      "doneBody": "Ahora esperan Aprobar y enviar. Limpia la carga desde la ventana cuando termines."
+    },
+    "bigBatch": "Carga grande ({{count}} archivos): deja esta pestaña abierta hasta que se creen los borradores. Los PDFs viven en esta pestaña hasta entonces.",
+    "limitHint": "Hasta {{max}} reportes por carga (aprox. una hora y media de revisión). Para más, haz otra carga después."
   },
   "reportExtension": {
     "title": "Enviar reporte a OFG (Chrome)",

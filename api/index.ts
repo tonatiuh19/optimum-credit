@@ -3439,7 +3439,7 @@ WRITE TOOLS (create_prospect, create_contact, update_contact, convert_contact, s
 - CRM Contacts (address book, NOT pipeline): use search_contacts / get_contact / create_contact / update_contact to save someone for text/call without putting them on Pipeline. To message a Contact, use send_contact_sms / send_contact_email (contact_id from search_contacts) — do NOT use send_sms/send_email with a contact_id (those tools only accept client_id or referrer_id). Use create_prospect only when they should appear on Pipeline Prospect immediately. When a saved contact is ready for the pipeline, use convert_contact (dry-run then confirm) — creates a prospect client (or links to an existing client if phone/email already matches), archives the contact, and re-links Conversations.contact_id → client_id. contact_id is contacts.id from search_contacts (not HubSpot, not clients.id).
 - Prospect → paying client: call preview_convert_prospect first (safe, no write), show the user the preview, then convert_prospect with confirm=true and confirm_phrase=\"CONFIRM\". Convert works for unconverted leads even if status was wrongly set to active/pending_payment earlier — as long as they have no enrolled case. Do not use update_pipeline_stage to leave prospect. Never use update_client_status to set pending_payment/onboarding/active on a lead without a case — that is blocked; use convert_prospect instead. Unconverted leads should stay status=prospect. To put a lead back on Prospect, use update_client_status status=prospect. Closed/lost: status=cancelled and/or stage=cancelled.
 - Credit analysis for Lecca/Angel: upsert_progress_report for **staff notes only** with real score_before/score_after (never invent scores). Round PDFs + Before/After extract = CRM Reports → Generate (OFG Progress Report Wizard) — MCP cannot upload those PDFs or publish the branded client PDF.
-- Round publish / next round: do NOT use MCP as the round engine. Tell staff to open Pipeline → client → Reports → Generate. Prefer list_progress_reports / get_progress_report to read wizard status. Bulk upload reports is paused (shows Coming soon) — never suggest it; one report at a time through the wizard. From a credit report web page, staff can use the Chrome button "Send report to OFG" (connect it once in Profile).
+- Round publish / next round: do NOT use MCP as the round engine. Tell staff to open Pipeline → client → Reports → Generate. Prefer list_progress_reports / get_progress_report to read wizard status. For several reports at once (many clients, or catching up past rounds of one client) suggest Clients → Bulk upload reports: a 4-step guide (Upload → Check → Drafts → Review & publish), up to 25 reports per batch, one card per client with rounds in order, drafts created on confirm, a review queue, and past catch-up rounds published quietly; it can be minimized to a corner pill while staff keep working. From a credit report web page, staff can use the Chrome button "Send report to OFG" (connect it once in Profile).
 - Resend a published Round PDF (secure download link): use send_round_report (dry-run then confirm). Mints /api/public/round-report-pdf/:token, sends tplRoundComplete branded email (PDF attach + secure CTA) and optional twin SMS (same copy as publish). Prefer pdf_id / round_report_id / round_number from list_progress_reports or get_progress_report (has_pdf/pdf_id). Defaults include notify_partners=true (email linked referral partners with the PDF). Do NOT hand-roll URLs with send_email + send_sms. If has_pdf is false, tell staff to publish via CRM Reports → Generate — do not invent a PDF.
 - Collections: list_installments first. Discounted Zelle/cash deals (offline, no checkout code) → set_case_payment_plan so OFG balance = agreed total. Checkout promo codes for /register → create_coupon (list with list_coupons). Mark received money with update_payment_split(status=paid) or mark_paid on the plan.
 - Email: use send_email (after confirm) via the platform mailer (Resend) for CLIENTS (client_id), REFERRERS (referrer_id), or STAFF (to_admin_id / to_admin_name from search_admins). For CRM Contacts address-book people, use send_contact_email with contact_id instead. Client emails auto EMAIL case note; include_doc_upload_link mints a portal upload link (client-only). Referrer emails log on the partner record; pass client_id too to also stamp the client's file. Optional attachment: attachment_case_document_id, attachment_round_report_id, or attachment_base64+attachment_filename (one PDF/file, ~4MB max). If send_email returns no_email, call update_client to set email first. For Round progress PDFs with secure link + SMS, prefer send_round_report over send_email.
@@ -3459,7 +3459,7 @@ WRITE TOOLS (create_prospect, create_contact, update_contact, convert_contact, s
 
 OFG progress reports (process knowledge):
 - Think of every round as a before → after snapshot. Round N Before is usually Round N−1 After.
-- Open via Pipeline → client panel → Reports → Generate (OFG Progress Report Wizard). (Bulk upload reports is paused — Coming soon.) From a report web page: Chrome button "Send report to OFG" creates a normal draft (review + Approve & send as usual).
+- Open via Pipeline → client panel → Reports → Generate (OFG Progress Report Wizard). Many reports or a catch-up of past rounds: Clients → Bulk upload reports (guided, up to 25 per batch, review queue). From a report web page: Chrome button "Send report to OFG". Both create normal drafts (review + Approve & send as usual).
 - Available once the case is in Docs Ready or any Round stage.
 - Round 1: upload enrollment Before + After; review scores/wins; Preview → Publish.
 - Rounds 2+ (default baseline mode): reuse Round 1 enrollment Before; upload new After only. Optional chain mode reuses prior After as Before.
@@ -38161,6 +38161,23 @@ async function identifyBulkReportPdf(
   const skel = text ? parseCreditFile(text) : null;
   const reportDateIso = bulkReportDateIso(skel?.reportDate ?? null, text);
   const incomplete = skel ? incompleteSmartCreditPrint({ accounts: skel.accounts }, skel) : null;
+  // Softer signal (warning, never a block): the report's own account summary lists more accounts
+  // than the text shows — same rule the account-level read applies later.
+  // Measured on 210 real reports (Dec 2026): balances / open-account rules fire on almost every
+  // complete report (the text layer has no balances, Equifax 3B accounts aren't text-parsed), so only
+  // account counts are used, SmartCredit only, and only when under half are readable on 2+ bureaus.
+  let possiblyIncomplete: string | null = null;
+  try {
+    const summary = !incomplete && skel?.provider === "smartcredit" ? pv2ParsePullSummary(text) : null;
+    const short = BUREAUS.flatMap((b) => {
+      const total = summary?.perBureau[b]?.totalAccounts ?? 0;
+      const parsed = skel ? skel.accounts.filter((a) => a.bureaus[b]).length : 0;
+      return total >= 4 && parsed < total * 0.5 ? [`${b} ${parsed} of ${total}`] : [];
+    });
+    possiblyIncomplete = short.length >= 2 ? short.join(", ") : null;
+  } catch {
+    possiblyIncomplete = null;
+  }
   const fileHints = bulkReportFileNameHints(file.originalname);
   const textHints = bulkReportTextHints(text);
 
@@ -38222,6 +38239,14 @@ async function identifyBulkReportPdf(
     const maxRounds = clampMaxRounds(r.max_rounds);
     const stage = String(r.pipeline_stage || "");
     const highest = await highestPublishedRoundForClient(db, clientId);
+    // Report date of the client's newest published round (naming-slip check: is this file newer?).
+    const [latestRows] = await db.query<RowDataPacket[]>(
+      `SELECT JSON_UNQUOTE(JSON_EXTRACT(COALESCE(reviewed_json, extracted_json), '$.reportDate.after')) AS d
+       FROM report_wizard_sessions WHERE case_id = ? AND status = 'published'
+       ORDER BY round_number DESC, id DESC LIMIT 1`,
+      [caseId],
+    );
+    const latestReportDate = latestRows[0]?.d ? bulkDateToIso(String(latestRows[0].d)) : null;
     const expected = expectedReportRoundForStage(stage, maxRounds, highest);
     const warnings: string[] = [];
     let round = forcedRound || fileHints.round || expected || highest + 1;
@@ -38244,7 +38269,7 @@ async function identifyBulkReportPdf(
     let blockerCode: BulkReportCandidate["blocker_code"] = null;
     if (overMax) {
       blocker = `This case allows ${maxRounds} rounds and the file is Round ${round}. Raise the case's rounds (Round completed / case settings) or check the file.`;
-      blockerCode = "stage";
+      blockerCode = "over_max";
     } else if (blocker) {
       blockerCode = alreadyPublished
         ? "already_published"
@@ -38266,7 +38291,8 @@ async function identifyBulkReportPdf(
       `SELECT id FROM report_wizard_sessions WHERE case_id = ? AND round_number = ? AND status != 'published' ORDER BY id DESC LIMIT 1`,
       [caseId, round],
     );
-    if (drafts[0]) warnings.push(`An unfinished Round ${round} draft already exists — this upload starts a new one.`);
+    const openDraftId = drafts[0] ? Number(drafts[0].id) : null;
+    if (openDraftId) warnings.push(`An unfinished Round ${round} draft already exists — this upload starts a new one.`);
     if (reportDateIso && ctx.report_date_after && reportDateIso <= String(ctx.report_date_after).slice(0, 10)) {
       warnings.push(`Report date ${reportDateIso} is not newer than the last round's report (${ctx.report_date_after}) — check it is the new pull.`);
     }
@@ -38287,8 +38313,31 @@ async function identifyBulkReportPdf(
       prior_report_date: ctx.report_date_after ?? null,
       blocker,
       blocker_code: blockerCode,
+      open_draft_id: openDraftId,
+      latest_report_date: latestReportDate,
       warnings,
     });
+  }
+
+  // Name matches without an active case (cancelled / prospect / paused): never candidates, but staff
+  // should know who the report is for ("Jane Doe · cancelled") instead of "no client matched".
+  let inactiveMatches: BulkReportIdentifyResult["inactive_matches"] = [];
+  if (text && textHints.tokens.size) {
+    const activeIds = new Set(candidates.map((c) => c.client_id));
+    const [inact] = await db.query<RowDataPacket[]>(
+      `SELECT c.id, c.first_name, c.last_name, c.status
+       FROM clients c
+       WHERE NOT EXISTS (SELECT 1 FROM credit_repair_cases x WHERE x.client_id = c.id AND x.status = 'active')
+         AND (LOWER(SUBSTRING_INDEX(TRIM(c.last_name), ' ', -1)) IN (?) OR LOWER(SUBSTRING_INDEX(TRIM(c.last_name), ' ', 1)) IN (?))
+       LIMIT 60`,
+      [searchTokens.length ? searchTokens : ["\u0000"], searchTokens.length ? searchTokens : ["\u0000"]],
+    );
+    inactiveMatches = inact
+      .filter((r) => !activeIds.has(Number(r.id)))
+      .map((r) => ({ r, m: scoreBulkReportCandidate({ first_name: r.first_name, last_name: r.last_name }, { tokens: textHints.tokens, zone: textHints.zone, fullText: text }, { tokens: [] }) }))
+      .filter((x) => x.m.reasons.includes("name_in_pdf"))
+      .slice(0, 3)
+      .map((x) => ({ client_id: Number(x.r.id), name: `${x.r.first_name} ${x.r.last_name}`.trim(), status: String(x.r.status) }));
   }
 
   // A client picked by hand who is not in the list has no active case (reports need one).
@@ -38319,6 +38368,8 @@ async function identifyBulkReportPdf(
     candidates,
     sure,
     picked_client_missing: pickedClientMissing,
+    possibly_incomplete: possiblyIncomplete,
+    inactive_matches: inactiveMatches,
   };
 }
 

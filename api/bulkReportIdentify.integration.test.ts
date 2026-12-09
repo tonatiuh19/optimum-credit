@@ -52,6 +52,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const all = Object.values(ids);
   await pool.query(`DELETE FROM credit_file_extractions WHERE client_id IN (?)`, [all]);
+  await pool.query(`DELETE FROM round_report_source_pdfs WHERE session_id IN (SELECT id FROM report_wizard_sessions WHERE client_id IN (?))`, [all]);
   await pool.query(`DELETE FROM report_wizard_sessions WHERE client_id IN (?)`, [all]);
   await pool.query(`DELETE FROM credit_repair_cases WHERE client_id IN (?)`, [all]);
   await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: all });
@@ -94,7 +95,7 @@ describe("identifyBulkReportPdf", () => {
     const r = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R7_Marisol ${LAST}.pdf` });
     const c = r.candidates.find((x) => x.client_id === ids.main)!;
     expect(c.round_number).toBe(7);
-    expect(c.blocker_code).toBe("stage");
+    expect(c.blocker_code).toBe("over_max");
     expect(c.blocker).toMatch(/allows 5 rounds/);
   });
 
@@ -122,6 +123,40 @@ describe("identifyBulkReportPdf", () => {
     expect(d2.body.notify_client).toBe(true);
     await pool.query(`UPDATE admin_sessions SET is_active = 0 WHERE user_agent = ?`, [`vitest-${RUN}`]);
   });
+
+  it("real create route: a catch-up draft stores catch_up_until and defaults to silent; a bad value is ignored", async () => {
+    const app = createServer();
+    const [[a]] = await pool.query<any>(`SELECT id, email FROM admins WHERE status = 'active' AND role IN ('admin','super_admin') ORDER BY id LIMIT 1`);
+    const token = await createSession("admin", a.id, a.email, "127.0.0.1", `vitest-${RUN}-create`);
+    const [[cs]] = await pool.query<any>(`SELECT id FROM credit_repair_cases WHERE client_id = ? LIMIT 1`, [ids.main]);
+    const make = async (fields: Record<string, string>) => {
+      let r = request(app)
+        .post(`/api/admin/cases/${cs.id}/report-wizard/sessions`)
+        .set("Authorization", `Bearer ${token}`)
+        .field("round_number", "1")
+        .field("starting_point", "true")
+        .field("enhance_with_claude", "false");
+      for (const [k, v] of Object.entries(fields)) r = r.field(k, v);
+      return r.attach("after_pdf", await report(`MARISOL ${LAST.toUpperCase()}`, [letters()]), { filename: "R1.pdf", contentType: "application/pdf" });
+    };
+    const ok = await make({ catch_up_until: "3" });
+    expect(ok.status).toBe(201);
+    const id = ok.body.session.id;
+    const [[row]] = await pool.query<any>(`SELECT options_json FROM report_wizard_sessions WHERE id = ?`, [id]);
+    const opts = typeof row.options_json === "string" ? JSON.parse(row.options_json) : row.options_json;
+    expect(opts).toMatchObject({ starting_point: true, catch_up_until: 3 });
+    const nd = await request(app).get(`/api/admin/report-wizard/sessions/${id}/notify-default`).set("Authorization", `Bearer ${token}`);
+    expect(nd.body.notify_client).toBe(false);
+    await pool.query(`DELETE FROM round_report_source_pdfs WHERE session_id = ?`, [id]);
+    await pool.query(`DELETE FROM report_wizard_sessions WHERE id = ?`, [id]);
+    // catch_up_until not above the round (or junk) is ignored.
+    const plain = await make({ catch_up_until: "1" });
+    expect(plain.status).toBe(201);
+    const [[row2]] = await pool.query<any>(`SELECT options_json FROM report_wizard_sessions WHERE id = ?`, [plain.body.session.id]);
+    const opts2 = typeof row2.options_json === "string" ? JSON.parse(row2.options_json) : row2.options_json;
+    expect(opts2.catch_up_until).toBeUndefined();
+    await pool.query(`UPDATE admin_sessions SET is_active = 0 WHERE user_agent = ?`, [`vitest-${RUN}-create`]);
+  }, 120_000);
 
   it("file name R1 → Round 1 needs the enrollment Before (no blocker)", async () => {
     const buf = await report(`MARISOL ${LAST.toUpperCase()}`);
@@ -182,6 +217,31 @@ describe("identifyBulkReportPdf", () => {
     );
     const r = await identifyBulkReportPdf(pool, { buffer: buf, originalname: "again.pdf" });
     expect(r.duplicate?.client_id).toBe(ids.main);
+  });
+
+  it("broken files never crash: cut-off PDF, PDF header + garbage, empty PDF", async () => {
+    const good = await report(`MARISOL ${LAST.toUpperCase()}`);
+    for (const buf of [good.subarray(0, Math.floor(good.length / 3)), Buffer.concat([Buffer.from("%PDF-1.7\n"), crypto.randomBytes(5000)]), Buffer.from("%PDF-1.4\n%%EOF")]) {
+      const r = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R3_Marisol ${LAST}.pdf` });
+      // Unreadable text: the file name still suggests the client, never "sure".
+      expect(r.sure).toBe(false);
+      expect(r.candidates[0]?.client_id).toBe(ids.main);
+      expect(r.complete).toBe(true);
+    }
+  });
+
+  it("the same bytes under two different names are still one file (duplicate by content, not name)", async () => {
+    const buf = await report(`MARISOL ${LAST.toUpperCase()}`, ["dup by content"]);
+    const a = await identifyBulkReportPdf(pool, { buffer: buf, originalname: "a.pdf" });
+    const b = await identifyBulkReportPdf(pool, { buffer: Buffer.from(buf), originalname: "R9_other name.pdf" });
+    expect(a.file.sha256).toBe(b.file.sha256);
+  });
+
+  it("a report for a client with no active case names that client (never a candidate)", async () => {
+    const r = await identifyBulkReportPdf(pool, { buffer: await report(`OFELIA ${LAST.toUpperCase()}`), originalname: "report.pdf" });
+    expect(r.candidates.map((c) => c.client_id)).not.toContain(ids.noCase);
+    expect(r.inactive_matches.map((m) => m.client_id)).toContain(ids.noCase);
+    expect(r.possibly_incomplete).toBeNull();
   });
 
   it("nobody matches → no candidates, not sure", async () => {

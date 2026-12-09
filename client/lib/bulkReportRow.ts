@@ -16,6 +16,7 @@ export type BulkRowState =
   | "to_confirm"
   | "confirmed"
   | "starting"
+  | "preparing"
   | "started"
   | "published"
   | "start_failed";
@@ -126,7 +127,9 @@ export function bulkRowState(row: BulkReportRow, ctx: BulkBatchContext = EMPTY_B
   if (row.status === "queued" || row.status === "identifying") return "reading";
   if (row.status === "identify_failed") return "read_failed";
   if (row.status === "starting") return "starting";
-  if (row.status === "started") return "started";
+  // Draft created: reviewable once its account reads settle (ready, failed or blocked — the wizard
+  // explains those); still reading = "preparing" (not in the queue, no "ready" sound / toast).
+  if (row.status === "started") return row.reads && (row.reads.ready || !row.reads.pending) ? "started" : "preparing";
   if (row.status === "published") return "published";
   if (row.status === "start_failed") return "start_failed";
   const r = row.result;
@@ -155,7 +158,7 @@ export function bulkRowsToStart(rows: BulkReportRow[], ctx: BulkBatchContext = b
 export function bulkRowCounts(rows: BulkReportRow[], ctx: BulkBatchContext = bulkBatchContext(rows)): Record<BulkRowState, number> {
   const out = {
     reading: 0, read_failed: 0, needs_client: 0, incomplete: 0, duplicate: 0, blocked: 0, waiting_prior: 0, needs_before: 0,
-    pair_unclear: 0, paired_before: 0, to_confirm: 0, confirmed: 0, starting: 0, started: 0, published: 0, start_failed: 0,
+    pair_unclear: 0, paired_before: 0, to_confirm: 0, confirmed: 0, starting: 0, preparing: 0, started: 0, published: 0, start_failed: 0,
   } as Record<BulkRowState, number>;
   for (const r of rows) out[bulkRowState(r, ctx)]++;
   return out;
@@ -175,6 +178,10 @@ export function bulkRoundFix(row: BulkReportRow): number | null {
   const c = bulkRowCandidate(row);
   const f = row.result?.file;
   if (!c || !f?.file_round || !c.expected_round || f.file_round >= c.expected_round) return null;
-  if (!f.report_date || !c.prior_report_date || f.report_date <= String(c.prior_report_date).slice(0, 10)) return null;
+  // Never offer a round the case can't take (all rounds already used).
+  if (c.expected_round > c.max_rounds) return null;
+  // Newer than the client's latest published report = a new pull with a wrong round in the name.
+  const latest = c.latest_report_date ?? (c.prior_report_date ? String(c.prior_report_date).slice(0, 10) : null);
+  if (!f.report_date || !latest || f.report_date <= latest) return null;
   return c.expected_round;
 }

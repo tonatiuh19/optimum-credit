@@ -3297,9 +3297,14 @@ export interface BulkReportCandidate {
   blocker: string | null;
   /**
    * not_yet = an earlier round must be published first (a catch-up batch unlocks it in order);
-   * already_published / stage / prior_incomplete = the batch cannot fix it.
+   * already_published / stage / over_max (round above the case's limit) / prior_incomplete = the
+   * batch cannot fix it.
    */
-  blocker_code: "not_yet" | "already_published" | "stage" | "prior_incomplete" | null;
+  blocker_code: "not_yet" | "already_published" | "stage" | "over_max" | "prior_incomplete" | null;
+  /** An unfinished draft for this client + round already exists (this upload would start another). */
+  open_draft_id: number | null;
+  /** Report date (YYYY-MM-DD) of the client's newest published round (null when none). */
+  latest_report_date: string | null;
   /** Worth a look but does not block (round in file name differs, open draft, same date as last round…). */
   warnings: string[];
 }
@@ -3326,6 +3331,13 @@ export interface BulkReportIdentifyResult {
   sure: boolean;
   /** The client staff picked has no active case (reports need one). */
   picked_client_missing: boolean;
+  /**
+   * Warning (not a block): the report's own account summary lists more accounts than its text shows
+   * (e.g. "TU 5 of 24") — maybe saved before every account loaded. The account read confirms later.
+   */
+  possibly_incomplete: string | null;
+  /** Clients whose name is in the report but who have no active case (never candidates). */
+  inactive_matches: Array<{ client_id: number; name: string; status: string }>;
 }
 
 /** A browser connected to the "Send report to OFG" Chrome extension (Profile). */

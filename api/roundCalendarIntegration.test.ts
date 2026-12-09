@@ -293,9 +293,14 @@ describe("round calendar — HTTP integration", () => {
       .set("Authorization", `Bearer ${adminToken}`);
     expect(dash.status).toBe(200);
     expect(Array.isArray(dash.body.upcoming_rounds)).toBe(true);
-    expect(
-      (dash.body.upcoming_rounds as any[]).some((r) => r.case_id === caseId),
-    ).toBe(true);
+    const upcoming = dash.body.upcoming_rounds as any[];
+    // The dashboard lists the 24 soonest rounds across ALL clients (shared database): the fixture is
+    // there, unless the list is full of rounds that are as soon or sooner (real data can crowd it out).
+    if (!upcoming.some((r) => r.case_id === caseId)) {
+      expect(upcoming).toHaveLength(24);
+      const fixtureDays = Number(cal.body.round_events.find((e: any) => e.case_id === caseId)?.days_until ?? 3);
+      for (const r of upcoming) expect(Number(r.days_until)).toBeLessThanOrEqual(fixtureDays);
+    }
   }, 30_000);
 
   it("excludes cancelled cases from calendar and dashboard", async () => {

@@ -4398,13 +4398,15 @@
       "to_confirm": "Confirm match",
       "confirmed": "Confirmed",
       "starting": "Starting…",
-      "started": "Ready for review",
+      "started": "Draft ready",
       "start_failed": "Failed to start",
       "needs_before": "Round 1: needs Before",
       "pair_unclear": "Can't pair",
       "paired_before": "Used as Before",
       "waiting_prior": "Waiting for earlier round",
-      "published": "Published"
+      "published": "Published",
+      "confirmedWaiting": "Confirmed · waiting",
+      "preparing": "Preparing"
     },
     "reason": {
       "name_in_pdf": "Name in report",
@@ -4446,9 +4448,9 @@
     "readingProgress": "Reading reports {{done}} of {{total}}",
     "footerHint": "Confirmed reports start as drafts. Before = last round's report (Round 1: the enrollment report or the starting point).",
     "confirmAllSure": "Confirm all sure matches ({{count}})",
-    "start_one": "Start {{count}} report",
-    "start_other": "Start {{count}} reports",
-    "starting": "Starting reports…",
+    "start_one": "Create {{count}} draft",
+    "start_other": "Create {{count}} drafts",
+    "starting": "Creating drafts…",
     "startedToast_one": "{{count}} report ready for review",
     "startedToast_other": "{{count}} reports ready for review",
     "startedHint": "Open each one to review and Approve & send.",
@@ -4483,7 +4485,172 @@
     },
     "pendingBadge": "{{count}} reports in your bulk upload are not started yet",
     "comingSoon": "Coming soon",
-    "comingSoonHint": "Bulk upload is being finished. For now, upload each report from the client: Reports → Generate."
+    "comingSoonHint": "Bulk upload is being finished. For now, upload each report from the client: Reports → Generate.",
+    "safeShort": "Nothing is sent to clients from here. Every report still goes through review and Approve & send.",
+    "addMore": "Add more PDFs ({{left}} left)",
+    "review": "Review",
+    "matchedBy": "matched by {{reasons}}",
+    "recheckHint": "Read every file again (use it after publishing a round somewhere else in the CRM).",
+    "steps": {
+      "upload": {
+        "title": "Upload",
+        "help": "Drop the new After reports of any clients and any rounds (up to 40). Name them like R3_Jane Doe.pdf if you can; the CRM also reads the name inside each report."
+      },
+      "check": {
+        "title": "Check",
+        "help": "Each client gets a card with their rounds in order. Read the notes on each file, fix anything red, then press Confirm on the client (one click covers all its rounds)."
+      },
+      "create": {
+        "title": "Create drafts",
+        "help": "Drafts are created automatically as soon as you confirm (about a minute each, two at a time), then the accounts are read. Keep this tab open while it says Creating."
+      },
+      "review": {
+        "title": "Review & publish",
+        "help": "Press Review next. Each draft opens in the usual report wizard: check it and Publish. The next one opens by itself, and a catch-up continues with the client's next round automatically."
+      }
+    },
+    "how": {
+      "title": "How it works",
+      "match": {
+        "title": "Who and which round",
+        "body": "The CRM reads the client's name inside the report and the file name (R3_Jane Doe.pdf = Round 3). Unsure matches are never guessed: you pick the client."
+      },
+      "order": {
+        "title": "Rounds go in order",
+        "body": "Each round is compared with the client's previous published round, so Round 5 can only start after Round 4 is published. Upload several rounds of one client together and they run in order. Drafts are created as soon as you confirm."
+      },
+      "round1": {
+        "title": "Round 1",
+        "body": "Round 1 compares with the enrollment report. Drop both together (they pair by date), or mark the report as the starting point if the client has no earlier report."
+      },
+      "safe": {
+        "title": "Nothing goes out from here",
+        "body": "Drafts are only drafts. You review and Publish each one, then it waits for Approve & send as usual. Past rounds of a catch-up publish quietly; only the newest one notifies the client."
+      }
+    },
+    "footer": {
+      "step1": "Add the reports to start.",
+      "step2": "Confirm each client (or Confirm all sure matches) to continue.",
+      "step3": "Ready to create the drafts.",
+      "step4": "All drafts are being reviewed."
+    },
+    "unassigned": {
+      "title_one": "{{count}} file needs a client",
+      "title_other": "{{count}} files need a client",
+      "hint": "Pick a suggestion or search the client."
+    },
+    "client": {
+      "next": "Next report: Round {{round}}",
+      "noNext": "Reports not open for this stage",
+      "files_one": "{{count}} file",
+      "files_other": "{{count}} files",
+      "catchUp": "Catch-up",
+      "catchUpHint": "Several rounds of this client: they are created and published in order. Past rounds publish quietly; only the newest notifies the client.",
+      "confirmAll": "Confirm all {{count}}"
+    },
+    "timeline": {
+      "label": "Rounds",
+      "in_crm": "Already in CRM",
+      "published": "Published",
+      "draft": "Draft ready",
+      "confirmed": "Confirmed",
+      "ready": "To confirm",
+      "waiting": "Waiting for previous round",
+      "missing": "Missing from this upload",
+      "problem": "Needs attention",
+      "reading": "Reading"
+    },
+    "queue": {
+      "progress": "{{done}} of {{total}} published",
+      "creating_one": "Creating {{count}} draft…",
+      "creating_other": "Creating {{count}} drafts…",
+      "ready_one": "{{count}} draft ready for review.",
+      "ready_other": "{{count}} drafts ready for review.",
+      "empty": "Nothing to review right now. New drafts appear here as soon as they are created.",
+      "next": "Review next: {{name}} · R{{round}}",
+      "publishedToast": "{{name}} · Round {{round}} published",
+      "publishedHint": "It now waits for Approve & send. The next draft opens by itself."
+    },
+    "why": {
+      "readFailed": "Couldn't read this PDF ({{error}}). Try again, or save the report as PDF again.",
+      "startFailed": "Couldn't create the draft: {{error}}",
+      "incomplete": "This PDF was saved before every account loaded. Open the report again, wait until all accounts show, save it as PDF and upload it again.",
+      "pickedNoCase": "That client has no active case, so a report can't be created. Check the client or pick another one.",
+      "notSure": "Not sure which client this is. Pick one of the suggestions or search.",
+      "noMatch": "No client matched this report. Search the client.",
+      "duplicate": "This exact file was already uploaded for {{name}} (Round {{round}}). Confirm only if that's intended.",
+      "waiting": "Waits for Round {{prev}}. When Round {{prev}} is published this one is created automatically and compared with it.",
+      "needsBefore": "Round 1 compares with the enrollment report. Add the enrollment PDF to this upload (it pairs by date), or use this report as the starting point if the client has no earlier report.",
+      "pairUnclear": "Two Round 1 files with the same or no date. Keep only the enrollment report and the new report.",
+      "isBefore": "Enrollment report: used as the Before of this client's Round 1.",
+      "draftReady": "Draft created. Press Review to check it and Publish.",
+      "published": "Published. It now waits for Approve & send (the client hasn't received it yet).",
+      "missing": "Round {{missing}} is missing from this upload. Add the Round {{missing}} report so Round {{round}} can follow it.",
+      "alreadyPublished": "Round {{round}} is already published for this client. If this is a newer report, its file name may have the wrong round.",
+      "overMax": "This case allows {{max}} rounds and this file is Round {{round}}. Raise the case's rounds first, or check the file name.",
+      "priorIncomplete": "The previous round's report was incomplete. Open the client's report wizard and upload a complete Before.",
+      "notYet": "This client's next report is Round {{next}}. Add the reports from Round {{next}} up to Round {{round}} together, or check the file name.",
+      "stage": "This client's stage ({{stage}}) doesn't take reports yet.",
+      "sameRoundTwice": "Another file in this upload is also Round {{round}} for this client. Remove one.",
+      "namingSlip": "The file says Round {{file}}, but the report is newer than that round. If it's really Round {{round}}, press Use Round {{round}}.",
+      "openDraft": "There's already an unfinished Round {{round}} draft for this client. This upload creates a new one.",
+      "olderDate": "Report date {{date}} isn't newer than the last round's report ({{prior}}). Make sure it's the new pull.",
+      "fileRound": "The file name says Round {{file}}; it will be Round {{round}}.",
+      "startingPoint": "Starting point: this report is both Before and After (Round 1, no earlier report).",
+      "preparing": "Draft created. The accounts are being read (usually 1–3 minutes); it joins the review queue when ready.",
+      "preparingSlow": "This report is taking longer to read ({{min}} min). It'll be ready later; you can continue with the others.",
+      "readsFailed": "The account read had a problem. Open Review: the wizard shows what happened and lets you retry.",
+      "possiblyIncomplete": "This report may have been saved before every account loaded ({{detail}}). Check it before confirming; the account read confirms it either way.",
+      "inactiveMatch": "This report is for {{name}} ({{status}}), who has no active case, so a report can't be created. Reactivate the case first, or pick another client.",
+      "alsoInactive": "There's also a {{status}} client with this name: {{name}}. Make sure this is the right person."
+    },
+    "minimize": "Minimize",
+    "minimizeHint": "Keep working anywhere in the CRM; this keeps running in the corner.",
+    "clearBatch": "Clear batch",
+    "pill": {
+      "title": "Bulk upload",
+      "open": "Open bulk upload",
+      "review": "Review now",
+      "soundOn": "Turn sounds on",
+      "soundOff": "Turn sounds off",
+      "listTitle": "Clients in this upload",
+      "more": "+{{count}} more",
+      "noClient": "Needs a client",
+      "dragHint": "Drag to move it to another corner.",
+      "reading_one": "Reading {{count}} file…",
+      "reading_other": "Reading {{count}} files…",
+      "creating_one": "Creating {{count}} draft…",
+      "creating_other": "Creating {{count}} drafts…",
+      "ready_one": "{{count}} ready to review",
+      "ready_other": "{{count}} ready to review",
+      "attention_one": "{{count}} needs you",
+      "attention_other": "{{count}} need you",
+      "waiting": "{{done}} of {{total}} published · waiting",
+      "done": "All {{done}} published",
+      "idle": "{{done}} of {{total}} published",
+      "line": {
+        "attention_one": "{{count}} needs attention",
+        "attention_other": "{{count}} need attention",
+        "ready_one": "{{count}} ready",
+        "ready_other": "{{count}} ready",
+        "done": "Done",
+        "progress": "{{done}}/{{total}}",
+        "unassigned_one": "{{count}} file",
+        "unassigned_other": "{{count}} files"
+      },
+      "preparing_one": "Preparing {{count}} draft…",
+      "preparing_other": "Preparing {{count}} drafts…"
+    },
+    "toast": {
+      "readyOne": "{{name}} · R{{round}} is ready to review",
+      "readyMany": "{{count}} drafts are ready to review",
+      "readyBody": "Review it now, or keep working: it waits in the corner.",
+      "doneTitle_one": "Bulk upload complete: {{count}} report published",
+      "doneTitle_other": "Bulk upload complete: {{count}} reports published",
+      "doneBody": "They now wait for Approve & send. Clear the batch from the window when you're done."
+    },
+    "bigBatch": "Big batch ({{count}} files): keep this tab open until the drafts are created. The PDFs live in this tab until then.",
+    "limitHint": "Up to {{max}} reports per batch (about an hour and a half of review). For more, do another batch afterwards."
   },
   "reportExtension": {
     "title": "Send report to OFG (Chrome)",

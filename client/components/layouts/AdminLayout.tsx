@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { BulkReportHost } from "@/components/admin/bulk-report/BulkReportHost";
 import {
   Link,
   NavLink,
@@ -983,6 +984,8 @@ export default function AdminLayout({ children }: Props) {
       </nav>
       <AdminAskFab />
       <AdminAskDrawer />
+      {/* Bulk report upload: window + background work + floating pill on every page. */}
+      <BulkReportHost sidebarWidth={collapsed ? 68 : 220} />
       {user?.conversations_enabled && <GlobalVoiceManager />}
     </div>
   );

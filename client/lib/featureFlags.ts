@@ -1,6 +1,8 @@
 /**
- * Features that are built but switched off for staff while they are being finished.
- * Bulk report upload (Dec 8, 2026): paused after team confusion on catch-up rounds; the button
- * shows "Coming soon". The API stays (the Chrome extension uses the same identify route).
+ * Features that can be switched off for staff ("Coming soon") without a code change.
+ *
+ * Bulk report upload: on for everyone (Dec 2026, after the guided rebuild and testing on 918 real
+ * reports). To pause it again, set VITE_BULK_REPORT_UPLOAD=false in Vercel and redeploy.
  */
-export const BULK_REPORT_UPLOAD_ENABLED = false;
+export const BULK_REPORT_UPLOAD_ENABLED: boolean =
+  String(import.meta.env.VITE_BULK_REPORT_UPLOAD ?? "").toLowerCase() !== "false";
