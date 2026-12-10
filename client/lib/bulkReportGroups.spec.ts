@@ -13,7 +13,7 @@ const cand = (p: Partial<BulkReportCandidate> = {}): BulkReportCandidate => ({
   prior_report_date: "2026-05-06", blocker: null, blocker_code: null, open_draft_id: null, latest_report_date: null, warnings: [], ...p,
 });
 const res = (c: BulkReportCandidate, p: Partial<BulkReportIdentifyResult["file"]> = {}): BulkReportIdentifyResult => ({
-  file: { name: "f.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-06-05", pages: 10, file_round: c.round_number, ...p },
+  file: { name: "f.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-06-05", pages: 10, file_round: c.round_number, is_before: false, ...p },
   complete: true, incomplete_reason: null, duplicate: null, candidates: [c], sure: true, picked_client_missing: false, possibly_incomplete: null, inactive_matches: [],
 });
 let n = 0;

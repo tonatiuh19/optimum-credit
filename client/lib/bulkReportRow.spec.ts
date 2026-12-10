@@ -11,7 +11,7 @@ const cand = (p: Partial<BulkReportCandidate> = {}): BulkReportCandidate => ({
   prior_report_date: null, blocker: null, blocker_code: null, open_draft_id: null, latest_report_date: null, warnings: [], ...p,
 });
 const result = (p: Partial<BulkReportIdentifyResult> = {}): BulkReportIdentifyResult => ({
-  file: { name: "R3_Jane Doe.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: null, pages: 10, file_round: 3 },
+  file: { name: "R3_Jane Doe.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: null, pages: 10, file_round: 3, is_before: false },
   complete: true, incomplete_reason: null, duplicate: null, candidates: [cand()], sure: true, picked_client_missing: false, possibly_incomplete: null, inactive_matches: [], ...p,
 });
 const row = (p: Partial<BulkReportRow> = {}): BulkReportRow => ({
@@ -52,7 +52,7 @@ describe("bulk report row state", () => {
       row({
         id,
         result: result({
-          file: { name: id, sha256: id, byte_size: 1, provider: "smartcredit", report_date: date, pages: 9, file_round: 1 },
+          file: { name: id, sha256: id, byte_size: 1, provider: "smartcredit", report_date: date, pages: 9, file_round: 1, is_before: false },
           candidates: [cand({ round_number: 1, prior_session_id: null, needs_before: true })],
         }),
         ...p,
@@ -132,14 +132,14 @@ describe("catch-up (several past rounds of one client)", () => {
   it("old files of a client already past them never offer 'Use Round N' (Kacey: R5 from May, latest Dec)", () => {
     const old = row({
       result: result({
-        file: { name: "R5_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-05-08", pages: 9, file_round: 5 },
+        file: { name: "R5_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-05-08", pages: 9, file_round: 5, is_before: false },
         candidates: [cand({ max_rounds: 24, round_number: 5, expected_round: 12, prior_report_date: "2026-04-08", latest_report_date: "2026-11-03", blocker: "x", blocker_code: "already_published" })],
       }),
     });
     expect(bulkRoundFix(old)).toBeNull();
     const fresh = row({
       result: result({
-        file: { name: "R11_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-05", pages: 9, file_round: 11 },
+        file: { name: "R11_Kacey.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-05", pages: 9, file_round: 11, is_before: false },
         candidates: [cand({ max_rounds: 24, round_number: 11, expected_round: 12, prior_report_date: "2026-10-03", latest_report_date: "2026-11-03", blocker: "x", blocker_code: "already_published" })],
       }),
     });
@@ -149,21 +149,21 @@ describe("catch-up (several past rounds of one client)", () => {
   it("'Use Round N' only for a naming slip, never for a future round", () => {
     const slip = row({
       result: result({
-        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-03", pages: 9, file_round: 1 },
+        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-12-03", pages: 9, file_round: 1, is_before: false },
         candidates: [cand({ round_number: 1, expected_round: 2, prior_report_date: "2026-11-01" })],
       }),
     });
     expect(bulkRoundFix(slip)).toBe(2);
     const future = row({
       result: result({
-        file: { name: "R7_Ashley.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-11-04", pages: 9, file_round: 7 },
+        file: { name: "R7_Ashley.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-11-04", pages: 9, file_round: 7, is_before: false },
         candidates: [cand({ round_number: 7, expected_round: 1, prior_report_date: null, ...notYet })],
       }),
     });
     expect(bulkRoundFix(future)).toBeNull();
     const oldPull = row({
       result: result({
-        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-10-01", pages: 9, file_round: 1 },
+        file: { name: "R1_Jane.pdf", sha256: "x", byte_size: 1, provider: "smartcredit", report_date: "2026-10-01", pages: 9, file_round: 1, is_before: false },
         candidates: [cand({ round_number: 1, expected_round: 2, prior_report_date: "2026-11-01" })],
       }),
     });

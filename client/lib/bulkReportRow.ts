@@ -12,6 +12,7 @@ export type BulkRowState =
   | "waiting_prior"
   | "needs_before"
   | "pair_unclear"
+  | "lone_before"
   | "paired_before"
   | "to_confirm"
   | "confirmed"
@@ -43,10 +44,12 @@ export interface BulkBatchContext {
   catchUpUntil: Map<number, number>;
   /** Catch-up with a hole: row id → the round that is missing from the upload (blocked). */
   missingRound: Map<string, number>;
+  /** A Before (enrollment) file with no Round 1 report of that client in the batch. */
+  loneBefore: Set<string>;
 }
 
 export const EMPTY_BULK_CONTEXT: BulkBatchContext = {
-  pairs: new Map(), beforeIds: new Set(), unclear: new Set(), sameClientTwice: new Set(), waiting: new Map(), catchUpUntil: new Map(), missingRound: new Map(),
+  pairs: new Map(), beforeIds: new Set(), unclear: new Set(), sameClientTwice: new Set(), waiting: new Map(), catchUpUntil: new Map(), missingRound: new Map(), loneBefore: new Set(),
 };
 
 export function bulkRowCandidate(row: BulkReportRow): BulkReportCandidate | null {
@@ -58,14 +61,70 @@ const live = (r: BulkReportRow) => !done(r) && r.status !== "identify_failed" &&
 
 export function bulkBatchContext(rows: BulkReportRow[]): BulkBatchContext {
   const ctx: BulkBatchContext = {
-    pairs: new Map(), beforeIds: new Set(), unclear: new Set(), sameClientTwice: new Set(), waiting: new Map(), catchUpUntil: new Map(), missingRound: new Map(),
+    pairs: new Map(), beforeIds: new Set(), unclear: new Set(), sameClientTwice: new Set(), waiting: new Map(), catchUpUntil: new Map(),
+    missingRound: new Map(), loneBefore: new Set(),
   };
-  // Catch-up chains: every round of a client in this batch (started rows included — they are the
-  // rounds being published right now).
+  const isBeforeFile = (r: BulkReportRow) => !!r.result?.file.is_before;
+  const date = (r: BulkReportRow) => r.result?.file.report_date ?? "";
+
+  // 1) Round 1 pairs, by role first ("Before_Jane Doe.pdf" + "R1_Jane Doe.pdf"), then by date.
+  const perClient = new Map<number, BulkReportRow[]>();
+  for (const r of rows) {
+    const c = bulkRowCandidate(r);
+    if (c && live(r)) perClient.set(c.client_id, [...(perClient.get(c.client_id) ?? []), r]);
+  }
+  for (const list of perClient.values()) {
+    const befores = list.filter(isBeforeFile);
+    const r1 = list.filter((r) => !isBeforeFile(r) && bulkRowCandidate(r)!.needs_before);
+    const pair = (before: BulkReportRow, after: BulkReportRow) => {
+      ctx.pairs.set(after.id, before.id);
+      ctx.beforeIds.add(before.id);
+    };
+    if (befores.length > 1) {
+      befores.forEach((r) => ctx.unclear.add(r.id));
+      r1.forEach((r) => ctx.unclear.add(r.id));
+      continue;
+    }
+    if (befores.length === 1) {
+      const before = befores[0];
+      if (r1.length === 1) {
+        // Named roles win; dates only catch an obvious swap (Before newer than Round 1).
+        if (date(before) && date(r1[0]) && date(before) > date(r1[0])) {
+          ctx.unclear.add(before.id);
+          ctx.unclear.add(r1[0].id);
+        } else pair(before, r1[0]);
+      } else if (r1.length > 1) {
+        [before, ...r1].forEach((r) => ctx.unclear.add(r.id));
+      } else if (!bulkRowCandidate(before)!.blocker) {
+        ctx.loneBefore.add(before.id);
+      }
+      continue;
+    }
+    if (r1.length === 2) {
+      // Both named "R1": the older report is the enrollment.
+      const [x, y] = r1;
+      if (!date(x) || !date(y) || date(x) === date(y)) r1.forEach((r) => ctx.unclear.add(r.id));
+      else date(x) < date(y) ? pair(x, y) : pair(y, x);
+      continue;
+    }
+    if (r1.length > 2) {
+      r1.forEach((r) => ctx.unclear.add(r.id));
+      continue;
+    }
+    if (r1.length === 1 && date(r1[0])) {
+      // Safety net: a file with no round in its name, older than Round 1, is its Before.
+      const older = list.filter((r) => r !== r1[0] && !r.result?.file.file_round && !isBeforeFile(r) && date(r) && date(r) < date(r1[0]));
+      if (older.length === 1) pair(older[0], r1[0]);
+    }
+  }
+
+  // 2) Catch-up chains over every round of a client in this batch (Before files excluded; started
+  //    and published rows included — they are the rounds being published right now).
+  const inChain = (r: BulkReportRow) => !ctx.beforeIds.has(r.id) && !isBeforeFile(r);
   const rounds = new Map<number, number[]>();
   for (const r of rows) {
     const c = bulkRowCandidate(r);
-    if (c && (live(r) || done(r))) rounds.set(c.client_id, [...(rounds.get(c.client_id) ?? []), c.round_number]);
+    if (c && (live(r) || done(r)) && inChain(r)) rounds.set(c.client_id, [...(rounds.get(c.client_id) ?? []), c.round_number]);
   }
   for (const [clientId, list] of rounds) if (new Set(list).size > 1) ctx.catchUpUntil.set(clientId, Math.max(...list));
   // A row waits only for the round right before it, and only when that round can progress
@@ -73,7 +132,7 @@ export function bulkBatchContext(rows: BulkReportRow[]): BulkBatchContext {
   const byClient = new Map<number, BulkReportRow[]>();
   for (const r of rows) {
     const c = bulkRowCandidate(r);
-    if (c && (live(r) || done(r))) byClient.set(c.client_id, [...(byClient.get(c.client_id) ?? []), r]);
+    if (c && (live(r) || done(r)) && inChain(r)) byClient.set(c.client_id, [...(byClient.get(c.client_id) ?? []), r]);
   }
   for (const list of byClient.values()) {
     if (list.length < 2) continue;
@@ -94,31 +153,15 @@ export function bulkBatchContext(rows: BulkReportRow[]): BulkBatchContext {
       }
     }
   }
-  const round1 = new Map<number, BulkReportRow[]>();
+
+  // 3) Same client, same round twice (round 2+; Round 1 duplicates are handled by the pairing).
   const byRound = new Map<string, number>();
   for (const r of rows) {
     const c = bulkRowCandidate(r);
-    if (!c || !live(r)) continue;
-    if (c.needs_before) {
-      round1.set(c.client_id, [...(round1.get(c.client_id) ?? []), r]);
-      continue;
-    }
+    if (!c || !live(r) || !inChain(r) || c.needs_before) continue;
     const key = `${c.client_id}:${c.round_number}`;
     byRound.set(key, (byRound.get(key) ?? 0) + 1);
     if ((byRound.get(key) ?? 0) > 1) ctx.sameClientTwice.add(c.client_id);
-  }
-  for (const group of round1.values()) {
-    if (group.length < 2) continue;
-    const [a, b] = group;
-    const da = a.result?.file.report_date ?? "";
-    const db = b.result?.file.report_date ?? "";
-    if (group.length > 2 || !da || !db || da === db) {
-      group.forEach((r) => ctx.unclear.add(r.id));
-      continue;
-    }
-    const [before, after] = da < db ? [a, b] : [b, a];
-    ctx.pairs.set(after.id, before.id);
-    ctx.beforeIds.add(before.id);
   }
   return ctx;
 }
@@ -137,9 +180,12 @@ export function bulkRowState(row: BulkReportRow, ctx: BulkBatchContext = EMPTY_B
   if (!r.complete) return "incomplete";
   const cand = bulkRowCandidate(row);
   if (!cand) return "needs_client";
-  if (cand.blocker) return ctx.waiting.has(row.id) ? "waiting_prior" : "blocked";
+  // Used as a Round 1 Before: that role wins over whatever its own round would be (an unnamed older
+  // file reads as the client's next round, e.g. a blocked "Round 5").
   if (ctx.beforeIds.has(row.id)) return "paired_before";
+  if (cand.blocker) return ctx.waiting.has(row.id) ? "waiting_prior" : "blocked";
   if (ctx.unclear.has(row.id)) return "pair_unclear";
+  if (ctx.loneBefore.has(row.id)) return "lone_before";
   if (cand.needs_before && !ctx.pairs.has(row.id) && !row.startingPoint) return "needs_before";
   // A file already used for a report: staff must confirm on purpose (never auto).
   if (r.duplicate && !row.confirmed) return "duplicate";
@@ -158,7 +204,7 @@ export function bulkRowsToStart(rows: BulkReportRow[], ctx: BulkBatchContext = b
 export function bulkRowCounts(rows: BulkReportRow[], ctx: BulkBatchContext = bulkBatchContext(rows)): Record<BulkRowState, number> {
   const out = {
     reading: 0, read_failed: 0, needs_client: 0, incomplete: 0, duplicate: 0, blocked: 0, waiting_prior: 0, needs_before: 0,
-    pair_unclear: 0, paired_before: 0, to_confirm: 0, confirmed: 0, starting: 0, preparing: 0, started: 0, published: 0, start_failed: 0,
+    pair_unclear: 0, lone_before: 0, paired_before: 0, to_confirm: 0, confirmed: 0, starting: 0, preparing: 0, started: 0, published: 0, start_failed: 0,
   } as Record<BulkRowState, number>;
   for (const r of rows) out[bulkRowState(r, ctx)]++;
   return out;
@@ -166,7 +212,7 @@ export function bulkRowCounts(rows: BulkReportRow[], ctx: BulkBatchContext = bul
 
 /** States that need staff attention (shown first, counted as problems). */
 export const BULK_PROBLEM_STATES = new Set<BulkRowState>([
-  "read_failed", "start_failed", "incomplete", "duplicate", "blocked", "needs_client", "needs_before", "pair_unclear",
+  "read_failed", "start_failed", "incomplete", "duplicate", "blocked", "needs_client", "needs_before", "pair_unclear", "lone_before",
 ]);
 
 /**

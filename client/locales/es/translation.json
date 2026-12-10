@@ -4406,7 +4406,8 @@
       "waiting_prior": "Esperando ronda anterior",
       "published": "Publicado",
       "confirmedWaiting": "Confirmado · esperando",
-      "preparing": "Preparando"
+      "preparing": "Preparando",
+      "lone_before": "Before: falta Ronda 1"
     },
     "reason": {
       "name_in_pdf": "Nombre en el reporte",
@@ -4415,7 +4416,9 @@
       "partial_name_in_file": "Parte del nombre del archivo",
       "zip": "ZIP coincide",
       "birth_year": "Año de nacimiento coincide",
-      "picked_by_staff": "Elegido por ti"
+      "picked_by_staff": "Elegido por ti",
+      "middle_name": "Segundo nombre",
+      "middle_initial": "Inicial del segundo nombre"
     },
     "duplicate": "Este mismo archivo ya se subió para {{name}} (Ronda {{round}}). Confirma solo si es intencional.",
     "sameClientTwice": "Otro archivo de este lote es del mismo cliente y ronda. Quita uno de los dos.",
@@ -4602,7 +4605,10 @@
       "readsFailed": "La lectura de cuentas tuvo un problema. Abre Revisar: el asistente muestra qué pasó y permite reintentar.",
       "possiblyIncomplete": "Este reporte pudo guardarse antes de que cargaran todas las cuentas ({{detail}}). Revísalo antes de confirmar; la lectura de cuentas lo confirma de todos modos.",
       "inactiveMatch": "Este reporte es de {{name}} ({{status}}), que no tiene un caso activo, así que no se puede crear el reporte. Reactiva el caso primero o elige otro cliente.",
-      "alsoInactive": "También hay un cliente {{status}} con este nombre: {{name}}. Asegúrate de que sea la persona correcta."
+      "alsoInactive": "También hay un cliente {{status}} con este nombre: {{name}}. Asegúrate de que sea la persona correcta.",
+      "loneBefore": "Reporte de inscripción (Before). Agrega el reporte de la Ronda 1 de este cliente a la misma carga para emparejarlos, o quita este archivo si la Ronda 1 ya está hecha.",
+      "beforeNotNeeded": "Reporte de inscripción (Before), pero la Ronda 1 de este cliente ya está publicada, así que no se necesita. Puedes quitarlo.",
+      "beforeNewer": "El archivo Before es más nuevo que el reporte de la Ronda 1. Revisa que no estén invertidos (Before = el reporte más antiguo)."
     },
     "minimize": "Minimizar",
     "minimizeHint": "Sigue trabajando en cualquier parte del CRM; esto continúa en la esquina.",
@@ -4650,7 +4656,8 @@
       "doneBody": "Ahora esperan Aprobar y enviar. Limpia la carga desde la ventana cuando termines."
     },
     "bigBatch": "Carga grande ({{count}} archivos): deja esta pestaña abierta hasta que se creen los borradores. Los PDFs viven en esta pestaña hasta entonces.",
-    "limitHint": "Hasta {{max}} reportes por carga (aprox. una hora y media de revisión). Para más, haz otra carga después."
+    "limitHint": "Hasta {{max}} reportes por carga (aprox. una hora y media de revisión). Para más, haz otra carga después.",
+    "beforeChip": "Before"
   },
   "reportExtension": {
     "title": "Enviar reporte a OFG (Chrome)",

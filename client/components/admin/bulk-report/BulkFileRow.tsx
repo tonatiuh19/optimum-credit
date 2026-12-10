@@ -35,6 +35,7 @@ const ICON: Record<BulkRowState, typeof CheckCircle2> = {
   waiting_prior: Hourglass,
   needs_before: Flag,
   pair_unclear: AlertTriangle,
+  lone_before: Link2,
   paired_before: Link2,
   to_confirm: CircleDashed,
   confirmed: CheckCircle2,
@@ -55,6 +56,7 @@ const TONE: Record<BulkRowState, string> = {
   waiting_prior: "bg-muted text-muted-foreground",
   needs_before: "bg-primary/10 text-primary",
   pair_unclear: "bg-destructive/10 text-destructive",
+  lone_before: "bg-primary/10 text-primary",
   paired_before: "bg-accent/15 text-foreground",
   to_confirm: "bg-primary/10 text-primary",
   confirmed: "bg-primary text-primary-foreground",
@@ -133,7 +135,10 @@ export function BulkFileRow({
     >
       <div className="flex flex-wrap items-center gap-2">
         {cand && !showClient && (
-          <span className="rounded-md bg-primary px-1.5 py-0.5 text-[11px] font-bold text-primary-foreground">R{cand.round_number}</span>
+          <span className="rounded-md bg-primary px-1.5 py-0.5 text-[11px] font-bold text-primary-foreground">
+            {/* The enrollment report is Round 1's Before, never a round of its own. */}
+            {state === "paired_before" || state === "lone_before" || r?.file.is_before ? t("bulkReport.beforeChip") : `R${cand.round_number}`}
+          </span>
         )}
         <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium" title={row.fileName}>

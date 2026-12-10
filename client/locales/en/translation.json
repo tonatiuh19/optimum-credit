@@ -4406,7 +4406,8 @@
       "waiting_prior": "Waiting for earlier round",
       "published": "Published",
       "confirmedWaiting": "Confirmed · waiting",
-      "preparing": "Preparing"
+      "preparing": "Preparing",
+      "lone_before": "Before: needs Round 1"
     },
     "reason": {
       "name_in_pdf": "Name in report",
@@ -4415,7 +4416,9 @@
       "partial_name_in_file": "Part of file name",
       "zip": "ZIP matches",
       "birth_year": "Birth year matches",
-      "picked_by_staff": "Picked by you"
+      "picked_by_staff": "Picked by you",
+      "middle_name": "Middle name",
+      "middle_initial": "Middle initial"
     },
     "duplicate": "This exact file was already uploaded for {{name}} (Round {{round}}). Confirm only if that is intended.",
     "sameClientTwice": "Another file in this batch is for the same client and round. Remove one of them.",
@@ -4602,7 +4605,10 @@
       "readsFailed": "The account read had a problem. Open Review: the wizard shows what happened and lets you retry.",
       "possiblyIncomplete": "This report may have been saved before every account loaded ({{detail}}). Check it before confirming; the account read confirms it either way.",
       "inactiveMatch": "This report is for {{name}} ({{status}}), who has no active case, so a report can't be created. Reactivate the case first, or pick another client.",
-      "alsoInactive": "There's also a {{status}} client with this name: {{name}}. Make sure this is the right person."
+      "alsoInactive": "There's also a {{status}} client with this name: {{name}}. Make sure this is the right person.",
+      "loneBefore": "Enrollment report (Before). Add this client's Round 1 report to the same upload so they pair, or remove this file if Round 1 is done.",
+      "beforeNotNeeded": "Enrollment report (Before), but this client's Round 1 is already published, so it isn't needed. You can remove it.",
+      "beforeNewer": "The Before file is newer than the Round 1 report. Check that they weren't swapped (Before = the oldest report)."
     },
     "minimize": "Minimize",
     "minimizeHint": "Keep working anywhere in the CRM; this keeps running in the corner.",
@@ -4650,7 +4656,8 @@
       "doneBody": "They now wait for Approve & send. Clear the batch from the window when you're done."
     },
     "bigBatch": "Big batch ({{count}} files): keep this tab open until the drafts are created. The PDFs live in this tab until then.",
-    "limitHint": "Up to {{max}} reports per batch (about an hour and a half of review). For more, do another batch afterwards."
+    "limitHint": "Up to {{max}} reports per batch (about an hour and a half of review). For more, do another batch afterwards.",
+    "beforeChip": "Before"
   },
   "reportExtension": {
     "title": "Send report to OFG (Chrome)",

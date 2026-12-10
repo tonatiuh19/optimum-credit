@@ -50,8 +50,13 @@ export function bulkRowReasons(row: BulkReportRow, ctx: BulkBatchContext, state:
     case "needs_before":
       out.push({ tone: "info", key: "needsBefore" });
       break;
-    case "pair_unclear":
-      out.push({ tone: "bad", key: "pairUnclear" });
+    case "pair_unclear": {
+      const swapped = row.result?.file.is_before;
+      out.push({ tone: "bad", key: swapped ? "beforeNewer" : "pairUnclear" });
+      break;
+    }
+    case "lone_before":
+      out.push({ tone: "info", key: "loneBefore" });
       break;
     case "paired_before":
       out.push({ tone: "ok", key: "isBefore" });
@@ -71,6 +76,7 @@ export function bulkRowReasons(row: BulkReportRow, ctx: BulkBatchContext, state:
       const missing = ctx.missingRound.get(row.id);
       const code = c?.blocker_code;
       if (missing) out.push({ tone: "bad", key: "missing", vars: { missing, round: c?.round_number ?? 0 } });
+      else if (code === "already_published" && r?.file.is_before) out.push({ tone: "info", key: "beforeNotNeeded" });
       else if (code === "already_published") out.push({ tone: "bad", key: "alreadyPublished", vars: { round: c?.round_number ?? 0 } });
       else if (code === "over_max") out.push({ tone: "bad", key: "overMax", vars: { round: c?.round_number ?? 0, max: c?.max_rounds ?? 0 } });
       else if (code === "prior_incomplete") out.push({ tone: "bad", key: "priorIncomplete" });
@@ -170,8 +176,8 @@ export function buildBulkGroups(rows: BulkReportRow[], ctx: BulkBatchContext): {
   for (const g of groups) {
     // Round 1 pair: the enrollment report (Before) first, then by round.
     g.rows.sort((a, b) => {
-      const ra = bulkRowCandidate(a)!.round_number - (ctx.beforeIds.has(a.id) ? 0.5 : 0);
-      const rb = bulkRowCandidate(b)!.round_number - (ctx.beforeIds.has(b.id) ? 0.5 : 0);
+      const ra = ctx.beforeIds.has(a.id) || a.result?.file.is_before ? 0.5 : bulkRowCandidate(a)!.round_number;
+      const rb = ctx.beforeIds.has(b.id) || b.result?.file.is_before ? 0.5 : bulkRowCandidate(b)!.round_number;
       return ra - rb;
     });
     const states = g.rows.map((r) => bulkRowState(r, ctx));
@@ -184,7 +190,7 @@ export function buildBulkGroups(rows: BulkReportRow[], ctx: BulkBatchContext): {
     // Timeline: rounds already in the CRM folded into one chip, then every round up to the newest file.
     const byRound = new Map<number, BulkTimelineStatus>();
     g.rows.forEach((r, i) => {
-      if (ctx.beforeIds.has(r.id)) return;
+      if (ctx.beforeIds.has(r.id) || r.result?.file.is_before) return;
       const round = bulkRowCandidate(r)!.round_number;
       const st = STATUS_OF[states[i]] ?? "problem";
       // A confirmed waiting row still reads as "waiting" on the timeline.

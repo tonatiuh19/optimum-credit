@@ -8,12 +8,12 @@ const pdf = (header: string) => {
 
 describe("bulk report upload — file name hints", () => {
   it("reads round and name from Lika's naming", () => {
-    expect(bulkReportFileNameHints("R3_Jeffrey Carl Lewis_Ultra 4K 3B Report.pdf")).toEqual({ round: 3, tokens: ["jeffrey", "carl", "lewis"] });
+    expect(bulkReportFileNameHints("R3_Jeffrey Carl Lewis_Ultra 4K 3B Report.pdf")).toEqual({ round: 3, tokens: ["jeffrey", "carl", "lewis"], before: false });
     expect(bulkReportFileNameHints("R10_ KAREN CHIHUAHUA_Ultra 4K 3B Report.pdf").round).toBe(10);
-    expect(bulkReportFileNameHints("Round 2 - Ana López.pdf")).toEqual({ round: 2, tokens: ["ana", "lopez"] });
+    expect(bulkReportFileNameHints("Round 2 - Ana López.pdf")).toEqual({ round: 2, tokens: ["ana", "lopez"], before: false });
   });
   it("no round when the file name has none", () => {
-    expect(bulkReportFileNameHints("fernando_ramos.pdf")).toEqual({ round: null, tokens: ["fernando", "ramos"] });
+    expect(bulkReportFileNameHints("fernando_ramos.pdf")).toEqual({ round: null, tokens: ["fernando", "ramos"], before: false });
   });
 });
 
@@ -91,5 +91,43 @@ describe("bulk report upload — file name edge cases", () => {
   it("accents and punctuation are normalized; provider words are ignored", () => {
     expect(bulkReportFileNameHints("R2_José Peña-Núñez (copy).pdf").tokens).toEqual(["jose", "pena", "nunez"]);
     expect(bulkReportFileNameHints("R2_SmartCredit Ultra 4K 3B Report.pdf").tokens).toEqual([]);
+  });
+});
+
+describe("bulk report upload — enrollment (Before) file names", () => {
+  it.each([
+    "Before_Jane Doe_Ultra 4K 3B Report.pdf",
+    "before jane doe.pdf",
+    "Jane Doe - Enrollment.pdf",
+    "Jane_Doe_Baseline.pdf",
+    "Antes_Jane Doe.pdf",
+    "R0_Jane Doe.pdf",
+    "Jane Doe (initial).pdf",
+  ])("%s → Before (no round, name kept)", (name) => {
+    const h = bulkReportFileNameHints(name);
+    expect(h.before).toBe(true);
+    expect(h.round).toBeNull();
+    expect(h.tokens).toEqual(["jane", "doe"]);
+  });
+  it.each(["R1_Jane Doe.pdf", "Jane Beforeman R2.pdf", "R3_Antesana Ruiz.pdf"])("%s is not a Before", (name) => {
+    expect(bulkReportFileNameHints(name).before).toBe(false);
+  });
+});
+
+describe("bulk report upload — relatives with the same first and last name", () => {
+  const zone = "Name\nJOSE A QUIROZ \tJOSE QUIROZ \tJOSE QUIROZ\n1980";
+  const h = { ...bulkReportTextHints(zone), fullText: zone };
+  it("the middle initial in the report ranks the right person first", () => {
+    const antonio = scoreBulkReportCandidate({ first_name: "Jose Antonio", last_name: "Quiroz-Santos" }, h, { tokens: [] });
+    const cristobal = scoreBulkReportCandidate({ first_name: "Jose Cristobal", last_name: "Quiroz Santos" }, h, { tokens: [] });
+    expect(antonio.reasons).toContain("middle_initial");
+    expect(antonio.score).toBeGreaterThan(cristobal.score);
+    // Still close: the bulk screen never marks this "sure" (staff confirm).
+    expect(antonio.score - cristobal.score).toBeLessThan(25);
+  });
+  it("a full middle name counts more than an initial", () => {
+    const z = "Name\nJOSE ANTONIO QUIROZ";
+    const r = scoreBulkReportCandidate({ first_name: "Jose Antonio", last_name: "Quiroz" }, { ...bulkReportTextHints(z), fullText: z }, { tokens: [] });
+    expect(r.reasons).toContain("middle_name");
   });
 });

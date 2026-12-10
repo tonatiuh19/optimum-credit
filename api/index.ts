@@ -37950,6 +37950,7 @@ async function caseEnrollmentBeforeIncomplete(pool: Pool, caseId: number): Promi
 
 /** Resolve reusable Before PDF for Round N (enrollment baseline or prior After). */
 // ── Bulk report upload: identify client + round for a credit report PDF ────────
+const BULK_BEFORE_WORDS = new Set(["before", "enrollment", "enrolment", "enroll", "baseline", "initial", "inicial", "antes", "r0"]);
 /** Words in report file names that are never part of a client's name. */
 const BULK_REPORT_FILE_STOPWORDS = new Set([
   "ultra", "4k", "3b", "report", "reports", "credit", "smartcredit", "pdf", "round", "after", "before",
@@ -37965,17 +37966,24 @@ function normalizeNameToken(s: string): string {
     .replace(/[^a-z]/g, "");
 }
 
+/**
+ * The team names the enrollment report "Before_Jane Doe_….pdf" (also Enrollment / Baseline /
+ * Initial / Antes / R0): it is Round 1's Before, never a round of its own.
+ */
+const BULK_BEFORE_FILE_RE = /(?:^|[\s_\-.(])(before|enrollment|enrolment|enroll|baseline|initial|inicial|antes|r0)(?=$|[\s_\-.)])/i;
+
 /** "R3_Jeffrey Carl Lewis_Ultra 4K 3B Report.pdf" → { round: 3, tokens: [jeffrey, carl, lewis] }. */
-function bulkReportFileNameHints(fileName: string): { round: number | null; tokens: string[] } {
+function bulkReportFileNameHints(fileName: string): { round: number | null; tokens: string[]; before: boolean } {
   const base = String(fileName || "").replace(/\.[a-z0-9]+$/i, "");
+  const before = BULK_BEFORE_FILE_RE.test(base);
   const m = /(?:^|[\s_-])(?:r|round\s*)(\d{1,2})(?=$|[\s_-])/i.exec(base);
   const round = m ? Number(m[1]) : null;
   const tokens = base
     .replace(/(?:^|[\s_-])(?:r|round\s*)\d{1,2}(?=$|[\s_-])/gi, " ")
     .split(/[\s_\-.,()]+/)
     .map(normalizeNameToken)
-    .filter((t) => t.length >= 2 && !BULK_REPORT_FILE_STOPWORDS.has(t));
-  return { round: round && round >= 1 && round <= ABSOLUTE_MAX_ROUNDS ? round : null, tokens };
+    .filter((t) => t.length >= 2 && !BULK_REPORT_FILE_STOPWORDS.has(t) && !BULK_BEFORE_WORDS.has(t));
+  return { round: round && round >= 1 && round <= ABSOLUTE_MAX_ROUNDS && !before ? round : null, tokens, before };
 }
 
 /**
@@ -38090,8 +38098,27 @@ function scoreBulkReportCandidate(
     reasons.push("birth_year");
     corroborated = true;
   }
+  // Relatives share first + last names (Jose Antonio vs Jose Cristobal Quiroz Santos): the middle
+  // name or initial printed in the report ("JOSE A QUIROZ") ranks the right one first.
+  const firstParts = String(client.first_name || "").split(/\s+/).filter(Boolean);
+  const middle = normalizeNameToken(firstParts[1] ?? "");
+  if (inPdf.first && middle.length >= 1) {
+    const first = normalizeNameToken(firstParts[0]);
+    const initials = new Set(
+      [...pdf.zone.matchAll(new RegExp(`\\b${first}\\s+([A-Za-z])\\.?(?=\\s)`, "gi"))].map((m) => m[1].toLowerCase()),
+    );
+    if (middle.length >= 3 && pdf.tokens.has(middle)) {
+      score += 8;
+      reasons.push("middle_name");
+    } else if (initials.has(middle[0])) {
+      score += 5;
+      reasons.push("middle_initial");
+    } else if (initials.size) {
+      score -= 10;
+    }
+  }
   const strong = (inPdf.first && inPdf.last) || (inFile.first && inFile.last && corroborated);
-  return { score: Math.min(100, score), reasons, strong };
+  return { score: Math.max(0, Math.min(100, score)), reasons, strong };
 }
 
 const BULK_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -38249,8 +38276,9 @@ async function identifyBulkReportPdf(
     const latestReportDate = latestRows[0]?.d ? bulkDateToIso(String(latestRows[0].d)) : null;
     const expected = expectedReportRoundForStage(stage, maxRounds, highest);
     const warnings: string[] = [];
-    let round = forcedRound || fileHints.round || expected || highest + 1;
-    if (!forcedRound && fileHints.round && expected && fileHints.round !== expected) {
+    // A Before (enrollment) file always belongs to Round 1 — whatever stage the client is at.
+    let round = forcedRound || (fileHints.before ? 1 : fileHints.round || expected || highest + 1);
+    if (!forcedRound && !fileHints.before && fileHints.round && expected && fileHints.round !== expected) {
       warnings.push(`File name says Round ${fileHints.round}; the client's next report is Round ${expected}.`);
     }
     // Never relabel: an R7 file on a 5-round case stays Round 7 and is blocked with a clear reason.
@@ -38354,6 +38382,7 @@ async function identifyBulkReportPdf(
       report_date: reportDateIso,
       pages: skel?.totalPages ?? 0,
       file_round: fileHints.round,
+      is_before: fileHints.before,
     },
     complete: !incomplete,
     incomplete_reason: incomplete,

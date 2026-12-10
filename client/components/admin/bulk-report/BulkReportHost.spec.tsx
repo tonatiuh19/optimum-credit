@@ -20,7 +20,7 @@ const apiPost = vi.fn(async (url: string, fd: FormData) => {
     const round = Number(/^R(\d+)/.exec(name)?.[1]);
     const ok = round === published.size + 3;
     const data: BulkReportIdentifyResult = {
-      file: { name, sha256: name, byte_size: 10, provider: "smartcredit", report_date: "2026-11-05", pages: 10, file_round: round },
+      file: { name, sha256: name, byte_size: 10, provider: "smartcredit", report_date: "2026-11-05", pages: 10, file_round: round, is_before: false },
       complete: true, incomplete_reason: null, duplicate: null, sure: true, picked_client_missing: false, possibly_incomplete: null, inactive_matches: [],
       candidates: [{
         client_id: 1, case_id: 10, name: "Ana Lopez", score: 90, reasons: ["name_in_pdf"], pipeline_stage: "round_3", max_rounds: 24,

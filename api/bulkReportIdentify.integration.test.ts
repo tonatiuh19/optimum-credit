@@ -16,6 +16,7 @@ const RUN = `vbr${Date.now()}`;
 const letters = () => Array.from(crypto.randomBytes(9), (b) => String.fromCharCode(97 + (b % 26))).join("");
 const LAST = `Zq${letters()}`;
 const TWIN_LAST = `Zt${letters()}`;
+const IMP_LAST = `Zi${letters()}`;
 let pool: Pool;
 const ids: Record<string, number> = {};
 
@@ -47,6 +48,8 @@ beforeAll(async () => {
   ids.noCase = await client("Ofelia", LAST, "round_2", false);
   ids.twinA = await client("Renata", TWIN_LAST, "round_2", true);
   ids.twinB = await client("Renata", TWIN_LAST, "round_2", true);
+  // Moved to Round 5 by the round import, nothing published in the CRM (Lecca, Dec 9).
+  ids.imported = await client("Evangelina", IMP_LAST, "round_5", true);
 }, 60_000);
 
 afterAll(async () => {
@@ -242,6 +245,21 @@ describe("identifyBulkReportPdf", () => {
     expect(r.candidates.map((c) => c.client_id)).not.toContain(ids.noCase);
     expect(r.inactive_matches.map((m) => m.client_id)).toContain(ids.noCase);
     expect(r.possibly_incomplete).toBeNull();
+  });
+
+  it("client imported at Round 5, nothing published: Before_ file is Round 1's Before, R1 needs it, R2 waits", async () => {
+    const buf = await report(`EVANGELINA ${IMP_LAST.toUpperCase()}`);
+    const before = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `Before_Evangelina ${IMP_LAST}_Ultra 4K 3B Report.pdf` });
+    const b = before.candidates.find((c) => c.client_id === ids.imported)!;
+    expect(before.file.is_before).toBe(true);
+    expect(b.round_number).toBe(1);
+    expect(b.needs_before).toBe(true);
+    expect(b.blocker).toBeNull();
+    expect(b.warnings.join(" ")).not.toMatch(/File name says/);
+    const r1 = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R1_Evangelina ${IMP_LAST}.pdf` });
+    expect(r1.candidates.find((c) => c.client_id === ids.imported)).toMatchObject({ round_number: 1, needs_before: true, blocker: null });
+    const r2 = await identifyBulkReportPdf(pool, { buffer: buf, originalname: `R2_Evangelina ${IMP_LAST}.pdf` });
+    expect(r2.candidates.find((c) => c.client_id === ids.imported)).toMatchObject({ round_number: 2, blocker_code: "not_yet" });
   });
 
   it("nobody matches → no candidates, not sure", async () => {

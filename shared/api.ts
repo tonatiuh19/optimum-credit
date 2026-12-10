@@ -3320,6 +3320,8 @@ export interface BulkReportIdentifyResult {
     pages: number;
     /** Round number found in the file name ("R3_Jane Doe.pdf" → 3). */
     file_round: number | null;
+    /** The file name marks it as the enrollment report ("Before_Jane Doe.pdf"): Round 1's Before. */
+    is_before: boolean;
   };
   /** False when the PDF was saved before every account loaded (re-save and upload again). */
   complete: boolean;

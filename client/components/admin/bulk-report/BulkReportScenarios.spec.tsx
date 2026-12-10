@@ -10,7 +10,7 @@ import { Provider } from "react-redux";
 import type { BulkReportCandidate, BulkReportIdentifyResult } from "@shared/api";
 import { renderWithProviders } from "@/test/renderWithProviders";
 
-type FakeClient = { id: number; name: string; published: Set<number>; max: number; noCase?: boolean; lastDate?: string };
+type FakeClient = { id: number; name: string; published: Set<number>; max: number; noCase?: boolean; lastDate?: string; stage?: number };
 let clients: FakeClient[] = [];
 let created: Array<{ client: number; round: number; reuse: string | null; staged: string | null; startingPoint: boolean; catchUp: string | null }> = [];
 let staged: string[] = [];
@@ -22,10 +22,13 @@ const roundOf = (name: string) => Number(/^R(\d+)/.exec(name)?.[1] ?? 0);
 const clientOf = (name: string) => clients.find((c) => name.includes(c.name));
 
 function candidateFor(c: FakeClient, round: number, file: string): BulkReportCandidate {
-  const next = c.published.size ? Math.max(...c.published) + 1 : 1;
+  // Same rule as the server: a client the round import moved to Round 5+ with nothing published
+  // has "next" = 5, but each round still needs the previous one published to compare with.
+  const highest = c.published.size ? Math.max(...c.published) : 0;
+  const next = c.stage && c.stage >= 5 ? Math.max(5, highest + 1) : highest + 1;
   const isPublished = c.published.has(round);
   const overMax = round > c.max;
-  const notYet = !isPublished && !overMax && round > next;
+  const notYet = !isPublished && !overMax && (round > next || (round > 1 && !c.published.has(round - 1)));
   const needsBefore = round === 1 && !isPublished;
   const code = overMax ? "over_max" : isPublished ? "already_published" : notYet ? "not_yet" : null;
   return {
@@ -47,7 +50,10 @@ const apiPost = vi.fn(async (url: string, fd: FormData) => {
     }
     const forced = Number(fd.get("client_id") || 0);
     const roundOverride = Number(fd.get("round_number") || 0);
-    const round = roundOverride || roundOf(name);
+    const isBefore = /(^|_)(Before|ENROLL)(_|\.)/.test(name);
+    const fc = clientOf(name);
+    const nextOf = (c?: FakeClient) => (c ? (c.stage && c.stage >= 5 ? Math.max(5, (c.published.size ? Math.max(...c.published) : 0) + 1) : (c.published.size ? Math.max(...c.published) : 0) + 1) : 1);
+    const round = roundOverride || (isBefore ? 1 : roundOf(name) || nextOf(fc));
     const date = /_D(\d{4}-\d{2}-\d{2})/.exec(name)?.[1] ?? `2026-${String(Math.min(round, 12)).padStart(2, "0")}-05`;
     let cands: BulkReportCandidate[] = [];
     let sure = true;
@@ -64,7 +70,7 @@ const apiPost = vi.fn(async (url: string, fd: FormData) => {
     }
     if (!cands.length) sure = false;
     const data: BulkReportIdentifyResult = {
-      file: { name, sha256: name, byte_size: file.size, provider: "smartcredit", report_date: date, pages: 12, file_round: roundOf(name) || null },
+      file: { name, sha256: name, byte_size: file.size, provider: "smartcredit", report_date: date, pages: 12, file_round: isBefore ? null : roundOf(name) || null, is_before: isBefore },
       complete: !tagOf(name, "INCOMPLETE"), incomplete_reason: tagOf(name, "INCOMPLETE") ? "saved early" : null,
       duplicate: tagOf(name, "DUP") ? { client_id: cands[0]?.client_id ?? null, client_name: cands[0]?.name ?? null, session_id: 9, round_number: round } : null,
       candidates: cands, sure, picked_client_missing: !!forcedClient?.noCase, possibly_incomplete: null, inactive_matches: [],
@@ -187,6 +193,8 @@ beforeEach(() => {
     { id: 2, name: "Ben Ortiz", published: new Set(), max: 24 },
     { id: 3, name: "Cara Diaz", published: new Set([1, 2, 3, 4, 5]), max: 5, lastDate: "2026-09-05" },
     { id: 4, name: "Dan Ruiz", published: new Set([1]), max: 24, noCase: true },
+    // Moved to Round 5 by the round import, nothing published in the CRM yet (Lecca, Dec 9).
+    { id: 5, name: "Eva Diaz", published: new Set(), max: 24, stage: 5 },
   ];
   created = [];
   staged = [];
@@ -455,5 +463,49 @@ describe("bulk upload scenarios", () => {
     await drop(...Array.from({ length: 27 }, (_, i) => `R3_Person${i}_NOMATCH.pdf`));
     expect(screen.getAllByTestId("bulk-file-row")).toHaveLength(25);
     expect(screen.getByTestId("bulk-big-batch")).toBeInTheDocument();
+  });
+
+  it("S25 Lecca's case: client imported at Round 5 with nothing published — Before_ + R1_ + R2_ pair and chain", async () => {
+    mount();
+    await drop("Before_Eva Diaz_Ultra 4K 3B Report_D2026-05-05.pdf", "R1_Eva Diaz_Ultra 4K 3B Report_D2026-06-04.pdf", "R2_Eva Diaz_D2026-07-04.pdf");
+    // The Before file is Round 1's Before (labelled "Before", not "R5"), R1 is ready, R2 waits for R1.
+    expect(rowStates()).toEqual(["paired_before", "to_confirm", "waiting_prior"]);
+    expect(within(rowOf("Before_Eva")).getByText("Before")).toBeInTheDocument();
+    await click(within(card("Eva Diaz")).getByTestId("bulk-client-confirm-all"));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(staged).toEqual(["Before_Eva Diaz_Ultra 4K 3B Report_D2026-05-05.pdf"]);
+    expect(created[0]).toMatchObject({ client: 5, round: 1, staged: "77", catchUp: "2" });
+    await click(await screen.findByTestId("bulk-review-next"));
+    await click(screen.getByText("publish"));
+    await waitFor(() => expect(created.map((c) => c.round)).toEqual([1, 2]));
+    expect(created[1]).toMatchObject({ round: 2, reuse: "501", catchUp: null });
+  });
+
+  it("S26 a file without a round in its name, older than R1, is used as the Before (safety net)", async () => {
+    mount();
+    await drop("Eva Diaz credit report_D2026-05-05.pdf", "R1_Eva Diaz_D2026-06-04.pdf");
+    expect(rowStates()).toEqual(["paired_before", "to_confirm"]);
+  });
+
+  it("S27 a Before file alone asks for the Round 1 report", async () => {
+    mount();
+    await drop("Before_Eva Diaz_D2026-05-05.pdf");
+    expect(rowStates()).toEqual(["lone_before"]);
+    expect(screen.getByText(/Add this client's Round 1 report to the same upload/)).toBeInTheDocument();
+  });
+
+  it("S28 a Before file for a client whose Round 1 is published is not needed", async () => {
+    mount();
+    await drop("Before_Ana Lopez_D2025-11-05.pdf", "R3_Ana Lopez.pdf");
+    expect(screen.getByText(/Round 1 is already published, so it isn't needed/)).toBeInTheDocument();
+    // …and it doesn't disturb Ana's Round 3.
+    expect(rowOf("R3_Ana").getAttribute("data-state")).toBe("to_confirm");
+  });
+
+  it("S29 a Before newer than Round 1 is flagged as a likely swap", async () => {
+    mount();
+    await drop("Before_Eva Diaz_D2026-08-05.pdf", "R1_Eva Diaz_D2026-06-04.pdf");
+    expect(rowStates()).toEqual(["pair_unclear", "pair_unclear"]);
+    expect(screen.getByText(/Before file is newer than the Round 1 report/)).toBeInTheDocument();
   });
 });
