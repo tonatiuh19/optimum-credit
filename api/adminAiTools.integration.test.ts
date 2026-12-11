@@ -431,6 +431,11 @@ describe("admin AI tools", () => {
     if (!created.ok) return;
     const cid = Number((created.data as any).client_id);
     expect(cid).toBeGreaterThan(0);
+    // The partner is linked (round reports email client_referrers only — Dec 11, 2026 fix).
+    const [links] = await pool.query<any[]>(`SELECT referrer_id, role, notify_on_round FROM client_referrers WHERE client_id = ?`, [cid]);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ role: "primary", notify_on_round: 1 });
+    expect(Number(links[0].referrer_id)).toBe(Number((created.data as any).referrer_id));
     // cleanup
     await pool.query(`DELETE FROM clients WHERE id = ?`, [cid]);
     if ((created.data as any).referrer_id) {

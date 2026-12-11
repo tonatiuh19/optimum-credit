@@ -24317,6 +24317,7 @@ async function executeAdminAiTool(
           ],
         );
         clientId = Number(ins.insertId);
+        await ensureClientReferrerLink(conn, clientId, referrerId);
         await conn.commit();
       } catch (e) {
         await conn.rollback();
@@ -34305,6 +34306,32 @@ async function replaceClientReferrers(
     primaryId,
     clientId,
   ]);
+}
+
+/**
+ * Keep the partner link in sync with clients.referrer_id (old "referred by" field). Round-report
+ * partner emails and resends read ONLY client_referrers, so a partner saved just in the old field
+ * never got reports (Hector Gonzalez / Daniel, Dec 10, 2026). Adds the link (notify on) when
+ * missing; never removes or reorders existing links. Safe to call repeatedly.
+ */
+async function ensureClientReferrerLink(
+  db: Pool | import("mysql2/promise").PoolConnection,
+  clientId: number,
+  referrerId: number | null | undefined,
+): Promise<void> {
+  const rid = Number(referrerId);
+  if (!clientId || !rid) return;
+  const [rows] = await (db as Pool).query<RowDataPacket[]>(
+    `SELECT referrer_id FROM client_referrers WHERE client_id = ? ORDER BY sort_order ASC`,
+    [clientId],
+  );
+  if (rows.some((r) => Number(r.referrer_id) === rid)) return;
+  if (rows.length >= MAX_CLIENT_REFERRERS) return;
+  await (db as Pool).query(
+    `INSERT IGNORE INTO client_referrers (client_id, referrer_id, role, sort_order, notify_on_round)
+     VALUES (?, ?, ?, ?, 1)`,
+    [clientId, rid, roleForSortOrder(rows.length), rows.length],
+  );
 }
 
 /** Validate partner name/phone/email when intake is marked referred. */
@@ -69156,6 +69183,8 @@ function buildApp() {
               clientId,
             ],
           );
+          // Partner from the invite: link it so round reports reach them (not only the old field).
+          await ensureClientReferrerLink(conn, clientId, inviteRow.referrer_id);
         } catch (e: any) {
           if (
             e?.code === "ER_DUP_ENTRY" ||
@@ -69205,6 +69234,8 @@ function buildApp() {
             ],
           );
           clientId = Number(insClient.insertId);
+          // Partner from the invite: link it so round reports reach them (not only the old field).
+          await ensureClientReferrerLink(conn, clientId, inviteRow.referrer_id);
         } catch (e: any) {
           if (e?.code === "ER_DUP_ENTRY" || /Duplicate entry/i.test(String(e?.message))) {
             await conn.rollback();
@@ -86957,6 +86988,7 @@ export {
   buildConfidence,
   computeFileStrengthScore,
   validateReportCompliance,
+  ensureClientReferrerLink,
   enforceClaudeNarrativeCompliance,
   bulkReportFileNameHints,
   bulkReportTextHints,
