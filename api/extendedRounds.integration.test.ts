@@ -244,12 +244,19 @@ describe("extended rounds — HTTP integration", () => {
       .get(`/api/admin/dashboard`)
       .set("Authorization", `Bearer ${adminToken}`);
     expect(dash.status).toBe(200);
-    const dashHit = (dash.body.upcoming_rounds as any[]).find(
+    const upcoming = dash.body.upcoming_rounds as any[];
+    const dashHit = upcoming.find(
       (r) => Number(r.case_id) === caseId && r.kind === "extended",
     );
-    expect(dashHit).toBeTruthy();
-    expect(dashHit.id).toBe(`${caseId}-extended-target`);
-    expect(dashHit.target_date).toBe(target);
+    if (dashHit) {
+      expect(dashHit.id).toBe(`${caseId}-extended-target`);
+      expect(dashHit.target_date).toBe(target);
+    } else {
+      // The dashboard lists the 24 soonest rounds across ALL clients (shared database): real data
+      // can crowd the fixture out — then the list is full of rounds as soon or sooner.
+      expect(upcoming).toHaveLength(24);
+      for (const r of upcoming) expect(String(r.target_date) <= target).toBe(true);
+    }
   }, 60_000);
 
   it("does not reopen when max equals highest published", async () => {
