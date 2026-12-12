@@ -7870,7 +7870,7 @@ paths:
     post:
       tags: [Admin]
       summary: Bulk-correct client rounds + round schedules from CRC (release managers only)
-      description: "Body { csv: CSV text with header email, phone, round, start_date (MM/DD/YYYY), apply: boolean }. Matches by email then phone; schedule = start + 30 days per round. Preview (apply=false) returns every row classified change | same | unmatched | invalid | skipped (cancelled, duplicate, or OFG already has a later round report). Apply is silent: no client/referrer messages and no calendar invites; stage history + audit clients.round_import."
+      description: "Body { csv: CSV text with header email, phone, round, start_date (MM/DD/YYYY), apply: boolean }. Matches by email then phone; schedule = start + 30 days per round. Rounds 1–24 accepted: above 5 the board stays on Round 5, end dates for Rounds 6 through the next round are saved (extended_dates_json, later saved rounds kept) and the program (max_rounds) is extended to reach the next round; each row shows next_round. Preview (apply=false) returns every row classified change | same | unmatched | invalid | skipped (cancelled, duplicate, or OFG already has a later round report). Apply is silent: no client/referrer messages and no calendar invites; stage history + audit clients.round_import."
       security: [{ BearerAuth: [] }]
       responses:
         "200": { description: "{ ok, applied, summary, interval_days, rows, failures }" }
@@ -10592,6 +10592,11 @@ paths:
           description: Enrolled; portal session JWT when available
         "400":
           description: Validation error (e.g. missing email)
+        "403":
+          description: >-
+            Matched an existing client whose status is blocked
+            (`code: account_blocked`). Staff must Resume them first.
+            A paused client is enrolled but stays paused.
         "409":
           description: Already an enrolled client
         "410":

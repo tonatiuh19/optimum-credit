@@ -22,6 +22,9 @@ import {
   ListRestart,
   FileStack,
   Loader2,
+  Ban,
+  PauseCircle,
+  PlayCircle,
 } from "lucide-react";
 import { useFormik } from "formik";
 import * as Yup from "yup";
@@ -75,6 +78,12 @@ import { downloadTextFile } from "@shared/bulkImport";
 import { LabelMultiSelect } from "@/components/admin/LabelMultiSelect";
 import { LabelChips } from "@/components/admin/LabelChips";
 import { ClientBlockBadges } from "@/components/admin/ClientBlockBadges";
+import {
+  ClientHoldDialog,
+  isClientHoldStatus,
+  useResumeClient,
+  type ClientHoldMode,
+} from "@/components/admin/ClientHoldDialog";
 import { ClientBlockedFilter, type ClientBlockedValue } from "@/components/admin/ClientBlockedFilter";
 import { RoundImportDialog } from "@/components/admin/RoundImportDialog";
 import { setBulkReportOpen } from "@/store/slices/reportBulkSlice";
@@ -785,6 +794,12 @@ export default function AdminClients() {
   const [deletingClient, setDeletingClient] =
     useState<AdminClientListItem | null>(null);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
+  /** Row menu Pause / Block: which client + hold to apply (reason dialog). */
+  const [holdTarget, setHoldTarget] = useState<{
+    client: AdminClientListItem;
+    mode: ClientHoldMode;
+  } | null>(null);
+  const { resume: resumeClient, resumingId } = useResumeClient();
 
   const debouncedSearch = useDebounce(search, 300);
 
@@ -992,8 +1007,10 @@ export default function AdminClients() {
           className={`text-xs font-medium px-2 py-1 rounded-full border ${
             STATUS_COLORS[c.status] ??
             "bg-muted text-muted-foreground border-border"
-          }`}
+          } inline-flex items-center gap-1`}
         >
+          {c.status === "blocked" && <Ban className="w-3 h-3" aria-hidden />}
+          {c.status === "paused" && <PauseCircle className="w-3 h-3" aria-hidden />}
           {c.status.replace(/_/g, " ")}
         </span>
       ),
@@ -1033,7 +1050,7 @@ export default function AdminClients() {
               <MoreHorizontal className="w-4 h-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-40">
+          <DropdownMenuContent align="end" className="w-44">
             <DropdownMenuItem
               onClick={(e) => {
                 e.stopPropagation();
@@ -1046,6 +1063,50 @@ export default function AdminClients() {
             </DropdownMenuItem>
             {!isAffiliate && (
               <>
+                <DropdownMenuSeparator />
+                {isClientHoldStatus(c.status) ? (
+                  <DropdownMenuItem
+                    disabled={resumingId === c.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void resumeClient(c.id);
+                    }}
+                    data-testid={`client-row-resume-${c.id}`}
+                  >
+                    {resumingId === c.id ? (
+                      <Loader2 className="w-3.5 h-3.5 mr-2 animate-spin" />
+                    ) : (
+                      <PlayCircle className="w-3.5 h-3.5 mr-2" />
+                    )}
+                    {t("adminPipeline.resumeClient")}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    disabled={c.status === "cancelled"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setHoldTarget({ client: c, mode: "paused" });
+                    }}
+                    data-testid={`client-row-pause-${c.id}`}
+                  >
+                    <PauseCircle className="w-3.5 h-3.5 mr-2" />
+                    {t("adminPipeline.pauseClient")}
+                  </DropdownMenuItem>
+                )}
+                {c.status !== "blocked" && (
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    disabled={c.status === "cancelled"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setHoldTarget({ client: c, mode: "blocked" });
+                    }}
+                    data-testid={`client-row-block-${c.id}`}
+                  >
+                    <Ban className="w-3.5 h-3.5 mr-2" />
+                    {t("adminPipeline.blockClient")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className="text-destructive focus:text-destructive"
@@ -1253,9 +1314,11 @@ export default function AdminClients() {
                   <option value="all">All statuses</option>
                   {CLIENT_STATUSES.map((s) => (
                     <option key={s} value={s}>
-                      {s
-                        .replace(/_/g, " ")
-                        .replace(/\b\w/g, (c) => c.toUpperCase())}
+                      {s === "blocked"
+                        ? t("adminClients.statusFilterBlocked")
+                        : s
+                            .replace(/_/g, " ")
+                            .replace(/\b\w/g, (c) => c.toUpperCase())}
                     </option>
                   ))}
                 </select>
@@ -1543,6 +1606,17 @@ export default function AdminClients() {
         }}
         editing={editingClient}
         isAffiliate={isAffiliate}
+      />
+
+      <ClientHoldDialog
+        clientId={holdTarget?.client.id ?? null}
+        clientName={
+          holdTarget
+            ? `${holdTarget.client.first_name} ${holdTarget.client.last_name}`.trim()
+            : undefined
+        }
+        mode={holdTarget?.mode ?? null}
+        onClose={() => setHoldTarget(null)}
       />
 
       <AlertDialog

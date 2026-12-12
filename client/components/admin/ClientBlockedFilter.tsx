@@ -8,7 +8,7 @@ const REASONS: CrcBlockReason[] = ["invalid_login", "monitoring_error", "billing
 export type ClientBlockedValue = null | "any" | "stalled" | CrcBlockReason;
 
 /**
- * Clients page "Blocked" view: All | Blocked (count). When on, chips narrow it to one CRC reason
+ * Clients page "Blocked in CRC" view (work flags, NOT the portal lock — that is clients.status = 'blocked'): All | Blocked (count). When on, chips narrow it to one CRC reason
  * or to stalled 35+ days, each with its own count. Nothing for clients is hidden — it only filters.
  */
 export function ClientBlockedFilter({
@@ -44,6 +44,7 @@ export function ClientBlockedFilter({
           type="button"
           role="tab"
           aria-selected={on}
+          title={t("clientBlock.blockedTabHint")}
           onClick={() => onChange(on ? value : "any")}
           className={cn(
             "h-8 inline-flex items-center gap-1.5 rounded-[10px] px-3 text-xs font-semibold transition-all",

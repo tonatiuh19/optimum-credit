@@ -18,6 +18,7 @@ import {
   AlertCircle,
   Clock,
   Ban,
+  PauseCircle,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
@@ -39,6 +40,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buildStageChangeConfirmMessage } from "@/lib/pipelineStage";
+import { ClientHoldControls, isClientHoldStatus } from "@/components/admin/ClientHoldDialog";
+import { cn } from "@/lib/utils";
 
 const STAGES: PipelineStage[] = [
   "new_client",
@@ -57,6 +60,7 @@ export default function AdminClientDetail() {
   const dispatch = useAppDispatch();
   const { t } = useTranslation();
   const { selectedClient } = useAppSelector((s) => s.admin);
+  const isAffiliate = useAppSelector((s) => s.adminAuth.user?.role === "affiliate");
   const [pendingStage, setPendingStage] = useState<PipelineStage | null>(
     null,
   );
@@ -113,6 +117,33 @@ export default function AdminClientDetail() {
         <ArrowLeft className="w-4 h-4" /> Back to clients
       </Link>
 
+      {isClientHoldStatus(c.status) && (
+        <div
+          className={cn(
+            "flex items-start gap-3 rounded-2xl border p-4 animate-in fade-in slide-in-from-top-1 duration-300",
+            c.status === "blocked"
+              ? "border-destructive/30 bg-destructive/5"
+              : "border-border bg-secondary/60",
+          )}
+          role="status"
+          data-testid="client-hold-banner"
+        >
+          {c.status === "blocked" ? (
+            <Ban className="w-5 h-5 text-destructive shrink-0 mt-0.5" />
+          ) : (
+            <PauseCircle className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" />
+          )}
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-foreground">
+              {t(`adminClients.holdBanner.${c.status}.title`)}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t(`adminClients.holdBanner.${c.status}.body`)}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="bg-card rounded-2xl border border-border p-6">
         <div className="flex flex-wrap justify-between gap-4">
           <div>
@@ -167,6 +198,14 @@ export default function AdminClientDetail() {
               ))}
             </select>
             <FieldHint>{t("adminHelpers.stageChangeConfirmHint")}</FieldHint>
+            {!isAffiliate && (
+              <div className="mt-3 space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground block">
+                  {t("adminClients.accessHeading")}
+                </span>
+                <ClientHoldControls clientId={Number(c.id)} status={String(c.status || "")} />
+              </div>
+            )}
           </div>
         </div>
       </div>

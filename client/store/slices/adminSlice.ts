@@ -2190,6 +2190,25 @@ const slice = createSlice({
         s.selectedClient.client = { ...s.selectedClient.client, ...a.payload };
       }
     });
+    // Pause / block / resume: keep the Clients list row, detail page and panel in sync.
+    b.addCase(setAdminClientPaused.fulfilled, (s, a) => {
+      const id = a.meta.arg.id;
+      const { status, admin_notes } = a.payload;
+      const idx = s.clients.findIndex((c) => c.id === id);
+      if (idx !== -1) {
+        s.clients[idx] = {
+          ...s.clients[idx],
+          status: status as AdminClientListItem["status"],
+          admin_notes,
+        };
+      }
+      if (s.selectedClient?.client?.id === id) {
+        s.selectedClient.client = { ...s.selectedClient.client, status, admin_notes };
+      }
+      if (s.panelClient?.client?.id === id) {
+        s.panelClient.client = { ...s.panelClient.client, status, admin_notes };
+      }
+    });
     b.addCase(deleteAdminClient.fulfilled, (s, a) => {
       const id = a.meta.arg.id;
       s.clients = s.clients.filter((c) => c.id !== id);

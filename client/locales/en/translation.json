@@ -349,6 +349,18 @@
       "round": "Round {{n}}",
       "extended": "Extended",
       "extendedHint": "Extended program — past the standard 5 rounds"
+    },
+    "statusFilterBlocked": "Blocked (portal locked)",
+    "accessHeading": "Portal & automations",
+    "holdBanner": {
+      "blocked": {
+        "title": "Client is blocked",
+        "body": "Portal login is locked and every automated message is stopped. Staff messages still go out. Use Resume to restore access."
+      },
+      "paused": {
+        "title": "Client is paused",
+        "body": "Every automated message is stopped. The client can still sign in to the portal. Use Resume to turn automations back on."
+      }
     }
   },
   "adminContacts": {
@@ -4283,7 +4295,7 @@
     },
     "viewAria": "Client view",
     "allClients": "All clients",
-    "blockedTab": "Blocked",
+    "blockedTab": "Blocked in CRC",
     "everything": "All blocked",
     "stalledChip": "Stalled 35d+",
     "fix": {
@@ -4314,7 +4326,8 @@
       "errors": {
         "reason": "Choose a reason"
       }
-    }
+    },
+    "blockedTabHint": "Credit Repair Cloud flags and stalled files. This does not lock the portal — use Block in the client's ⋯ menu for that."
   },
   "roundImport": {
     "button": "Import CRC rounds",
@@ -4342,7 +4355,8 @@
       "client": "Client",
       "change": "Round",
       "start": "CRC start",
-      "status": "Result"
+      "status": "Result",
+      "next": "Next round"
     },
     "confirm": {
       "title": "Overwrite rounds for {{count}} clients?",
@@ -4351,7 +4365,8 @@
       "dates": "All round end dates are recalculated from the CRC start date (+30 days per round); current dates are lost.",
       "silent": "No message is sent to clients, referrers or calendars.",
       "go": "Yes, overwrite {{count}} clients"
-    }
+    },
+    "nextRound": "R{{round}} · {{date}}"
   },
   "roundCompleted": {
     "button": "Round completed",

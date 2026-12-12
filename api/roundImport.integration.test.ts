@@ -2,7 +2,7 @@
 import "dotenv/config";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, RowDataPacket } from "mysql2/promise";
-import { parseCsvText, parseImportDate, roundImportSchedule, runRoundImport, executeAdminAiTool, setRoundCompleted } from "./index";
+import { parseCsvText, parseImportDate, roundImportSchedule, roundImportExtendedDates, roundImportNextRound, runRoundImport, executeAdminAiTool, setRoundCompleted } from "./index";
 import { cleanupIntegrationTestClients, createIntegrationTestPool } from "./testDbCleanup";
 
 const RUN = `vri${Date.now()}`;
@@ -31,6 +31,9 @@ beforeAll(async () => {
   await client("f", "round_5");
   await client("g", "round_5");
   await client("h", "round_1");
+  await client("x", "round_5");
+  await client("y", "round_5");
+  await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 9)`, [ids.x]);
   await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 11)`, [ids.g]);
   await pool.query(`INSERT INTO client_round_reports (client_id, round_number) VALUES (?, 4)`, [ids.f]);
 }, 60_000);
@@ -40,7 +43,9 @@ afterAll(async () => {
   await pool.query(`DELETE FROM client_round_reports WHERE client_id IN (?)`, [all]);
   await pool.query(`DELETE s FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE c.client_id IN (?)`, [all]);
   await pool.query(`DELETE FROM credit_repair_cases WHERE client_id IN (?)`, [all]);
-  await pool.query(`DELETE FROM audit_logs WHERE action = 'clients.round_import' AND changes_json LIKE ?`, [`%${ids.a}%`]);
+  for (const k of ["a", "x"]) {
+    await pool.query(`DELETE FROM audit_logs WHERE action = 'clients.round_import' AND changes_json LIKE ?`, [`%"client_id":${ids[k]}%`]);
+  }
   await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: all });
   await pool.end();
 }, 60_000);
@@ -63,6 +68,62 @@ describe("round import helpers", () => {
     expect(roundImportSchedule("2026-07-15")).toEqual({
       round_1_date: "2026-08-14", round_2_date: "2026-09-13", round_3_date: "2026-10-13", round_4_date: "2026-11-12", round_5_date: "2026-12-12",
     });
+  });
+});
+
+describe("round import: rounds after 5", () => {
+  it("extended dates follow start + 30 × round, capped at 24", () => {
+    expect(roundImportExtendedDates("2026-01-01", 8)).toEqual({ "6": "2026-06-30", "7": "2026-07-30", "8": "2026-08-29" });
+    expect(Object.keys(roundImportExtendedDates("2026-01-01", 99)).pop()).toBe("24");
+    expect(roundImportExtendedDates("2026-01-01", 5)).toEqual({});
+  });
+  it("next round: first end date on/after today, else the last one", () => {
+    const sch = roundImportSchedule("2026-01-01");
+    const ext = roundImportExtendedDates("2026-01-01", 10);
+    expect(roundImportNextRound(sch, ext, "2026-08-01")).toEqual({ round: 8, date: "2026-08-29" });
+    expect(roundImportNextRound(sch, ext, "2030-01-01")).toEqual({ round: 10, date: "2026-10-28" });
+    expect(roundImportNextRound(null, ext)).toBeNull();
+  });
+
+  it("Cesar's 49: R9 client (R9 report) imports, saves R6–R10 dates, extends the program, keeps later dates", async () => {
+    const row = `email,round,start_date\n${email("x")},9,01/01/2026`;
+    const dry = await runRoundImport(row, { apply: false, adminId: CESAR });
+    if (!dry.ok) throw new Error(dry.error);
+    expect(dry.rows[0]).toMatchObject({
+      status: "change",
+      to_stage: "round_5",
+      max_rounds: { from: 5, to: 10 },
+      extended_dates: { "6": "2026-06-30", "10": "2026-10-28" },
+      reason: expect.stringContaining("Program extended from 5 to 10"),
+    });
+    const out = await runRoundImport(row, { apply: true, adminId: CESAR });
+    if (!out.ok) throw new Error(out.error);
+    expect(out.summary).toMatchObject({ applied: 1, failed: 0 });
+    const [[k]] = await pool.query<RowDataPacket[]>(`SELECT max_rounds FROM credit_repair_cases WHERE client_id = ?`, [ids.x]);
+    expect(Number(k.max_rounds)).toBe(10);
+    const ext = async () => {
+      const [[sch]] = await pool.query<RowDataPacket[]>(
+        `SELECT s.extended_dates_json ext FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE c.client_id = ?`,
+        [ids.x],
+      );
+      return typeof sch.ext === "string" ? JSON.parse(sch.ext) : sch.ext;
+    };
+    expect(await ext()).toEqual({ "6": "2026-06-30", "7": "2026-07-30", "8": "2026-08-29", "9": "2026-09-28", "10": "2026-10-28" });
+    // A later round saved elsewhere (e.g. Round completed) survives a re-import.
+    await pool.query(
+      `UPDATE case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id
+       SET s.extended_dates_json = JSON_SET(s.extended_dates_json, '$."15"', '2030-01-01') WHERE c.client_id = ?`,
+      [ids.x],
+    );
+    await runRoundImport(`email,round,start_date\n${email("x")},9,02/01/2026`, { apply: true, adminId: CESAR });
+    expect(await ext()).toMatchObject({ "6": "2026-07-31", "10": "2026-11-28", "15": "2030-01-01" });
+  });
+
+  it("round > 5 without start_date: board + program only, and says how to get the dates", async () => {
+    const out = await runRoundImport(`email,round\n${email("y")},7`, { apply: false, adminId: CESAR });
+    if (!out.ok) throw new Error(out.error);
+    expect(out.rows[0]).toMatchObject({ status: "change", extended_dates: null, next_round: null, max_rounds: { from: 5, to: 8 } });
+    expect(out.rows[0].reason).toContain("Add start_date");
   });
 });
 

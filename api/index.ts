@@ -5934,7 +5934,7 @@ export const ADMIN_AI_TOOLS: Array<{
   {
     name: "import_client_rounds",
     description:
-      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Fix client rounds + round schedules from CRC in bulk. csv = CSV text with a header row: email, phone, round, start_date (MM/DD/YYYY; schedule = start + 30 days per round). Matches by email, then phone. Silent: no client, referrer or calendar messages. Cancelled clients are skipped. ALWAYS preview first (confirm=false shows matched / changes / unmatched rows), then confirm=true + confirm_phrase="CONFIRM" to apply. Release managers only.',
+      'DESTRUCTIVE (overwrites round stage + dates, no undo): show the preview warning and get the user\'s explicit approval before confirming. Fix client rounds + round schedules from CRC in bulk. csv = CSV text with a header row: email, phone, round, start_date (MM/DD/YYYY; schedule = start + 30 days per round). Matches by email, then phone. Rounds 1–24 accepted: above 5 the board stays on Round 5, end dates for Rounds 6 through the next round are saved (extended_dates_json, later saved rounds kept) and the program (max_rounds) is extended to reach the next round; each row shows next_round. Silent: no client, referrer or calendar messages. Cancelled clients are skipped. ALWAYS preview first (confirm=false shows matched / changes / unmatched rows), then confirm=true + confirm_phrase="CONFIRM" to apply. Release managers only.',
     input_schema: {
       type: "object",
       properties: {
@@ -21496,7 +21496,8 @@ async function executeAdminAiTool(
           });
         }
         await pool.query<ResultSetHeader>(
-          `UPDATE clients SET status = 'prospect', pipeline_stage = 'prospect'
+          `UPDATE clients SET status = IF(status IN ('paused','blocked'), status, 'prospect'),
+             pipeline_stage = 'prospect'
            WHERE id = ?`,
           [clientId],
         );
@@ -42202,6 +42203,32 @@ export function roundImportSchedule(startYmd: string, intervalDays = ROUND_IMPOR
   return out as { round_1_date: string; round_2_date: string; round_3_date: string; round_4_date: string; round_5_date: string };
 }
 
+/**
+ * Extended programs (Rounds 6–24): end dates for rounds 6..throughRound from the CRC start
+ * (same start + interval × round rule as rounds 1–5). Keys are round numbers, as in extended_dates_json.
+ */
+export function roundImportExtendedDates(startYmd: string, throughRound: number, intervalDays = ROUND_IMPORT_INTERVAL_DAYS) {
+  const [y, m, d] = startYmd.split("-").map(Number);
+  const out: Record<string, string> = {};
+  const last = Math.min(ABSOLUTE_MAX_ROUNDS, Math.floor(throughRound));
+  for (let i = 6; i <= last; i++) out[String(i)] = new Date(Date.UTC(y, m - 1, d + intervalDays * i)).toISOString().slice(0, 10);
+  return out;
+}
+
+/** First round end on/after today (else the last one) — what staff see as "next round". */
+export function roundImportNextRound(
+  schedule: Record<string, string> | null,
+  extended: Record<string, string> | null,
+  todayYmd = new Date().toISOString().slice(0, 10),
+): { round: number; date: string } | null {
+  if (!schedule) return null;
+  const all: Array<{ round: number; date: string }> = [];
+  for (let k = 1; k <= 5; k++) if (schedule[`round_${k}_date`]) all.push({ round: k, date: schedule[`round_${k}_date`] });
+  for (const [k, v] of Object.entries(extended ?? {})) all.push({ round: Number(k), date: v });
+  all.sort((a, b) => a.round - b.round);
+  return all.find((x) => x.date >= todayYmd) ?? all[all.length - 1] ?? null;
+}
+
 export type RoundImportRow = {
   line: number;
   input: { email: string; phone: string; round: string; start_date: string };
@@ -42213,6 +42240,11 @@ export type RoundImportRow = {
   to_stage?: string;
   start_date?: string | null;
   schedule?: ReturnType<typeof roundImportSchedule> | null;
+  /** Rounds 6+ end dates written to extended_dates_json (round > 5 with a start date). */
+  extended_dates?: Record<string, string> | null;
+  /** Program length change for extended rounds (credit_repair_cases.max_rounds). */
+  max_rounds?: { from: number; to: number } | null;
+  next_round?: { round: number; date: string } | null;
 };
 
 /** Preview (and optionally apply) a CSV of email, phone, round, start_date. */
@@ -42230,7 +42262,8 @@ export async function runRoundImport(csv: string, opts: { apply: boolean; adminI
 
   const [clients] = await pool.query<RowDataPacket[]>(
     `SELECT c.id, c.first_name, c.last_name, LOWER(TRIM(c.email)) email, c.phone, c.status, c.pipeline_stage,
-            (SELECT COALESCE(MAX(r.round_number), 0) FROM client_round_reports r WHERE r.client_id = c.id) AS highest_report
+            (SELECT COALESCE(MAX(r.round_number), 0) FROM client_round_reports r WHERE r.client_id = c.id) AS highest_report,
+            (SELECT k.max_rounds FROM credit_repair_cases k WHERE k.client_id = c.id AND k.status = 'active' ORDER BY k.id DESC LIMIT 1) AS case_max_rounds
      FROM clients c`,
   );
   const byEmail = new Map<string, RowDataPacket>();
@@ -42268,14 +42301,27 @@ export async function runRoundImport(csv: string, opts: { apply: boolean; adminI
     if (Number(c.highest_report || 0) > roundNum) {
       return { ...base, to_stage: toStage, status: "skipped", reason: `OFG already has a Round ${c.highest_report} report — reset those reports first` };
     }
-    const changes = base.from_stage !== toStage || !!schedule;
+    // Extended programs (Round 6+): like Round completed, the program must reach the next round
+    // and its end date is saved, so "next round" never goes blank after Round 5.
+    const currentMax = clampMaxRounds(c.case_max_rounds);
+    const neededMax = roundNum >= 5 ? Math.min(ABSOLUTE_MAX_ROUNDS, Math.max(currentMax, roundNum + 1)) : currentMax;
+    const extended = start && neededMax > 5 ? roundImportExtendedDates(start, neededMax) : null;
+    const maxRounds = neededMax > currentMax && c.case_max_rounds != null ? { from: currentMax, to: neededMax } : null;
+    const notes: string[] = [];
+    if (roundNum > 5) notes.push(`Round ${roundNum}: shown as Round 5 (the board's last round stage)`);
+    if (roundNum >= 5 && !start) notes.push("Add start_date to save the dates after Round 5");
+    if (maxRounds) notes.push(`Program extended from ${maxRounds.from} to ${maxRounds.to} rounds`);
+    const changes = base.from_stage !== toStage || !!schedule || !!maxRounds;
     return {
       ...base,
       to_stage: toStage,
       start_date: start,
       schedule,
+      extended_dates: extended,
+      max_rounds: maxRounds,
+      next_round: roundImportNextRound(schedule, extended),
       status: changes ? "change" : "same",
-      ...(roundNum > 5 ? { reason: `Round ${roundNum}: shown as Round 5 (the board's last round stage)` } : {}),
+      ...(notes.length ? { reason: notes.join(" · ") } : {}),
     };
   });
 
@@ -42290,7 +42336,25 @@ export async function runRoundImport(csv: string, opts: { apply: boolean; adminI
           adminId: opts.adminId,
           notes: "CRC round import (silent correction)",
         });
-        if (r.schedule && res.caseId) await upsertCaseRoundSchedule(res.caseId, r.schedule, ROUND_IMPORT_INTERVAL_DAYS);
+        const caseId = res.caseId ?? (await resolveActiveCaseId(pool, r.client_id!));
+        if (caseId && r.max_rounds) {
+          await pool.query(`UPDATE credit_repair_cases SET max_rounds = GREATEST(max_rounds, ?) WHERE id = ?`, [r.max_rounds.to, caseId]);
+        }
+        if (r.schedule && caseId) {
+          await upsertCaseRoundSchedule(caseId, r.schedule, ROUND_IMPORT_INTERVAL_DAYS);
+          if (r.extended_dates && Object.keys(r.extended_dates).length) {
+            // Merge: rounds this row computes are replaced; any later saved round keeps its date.
+            const [[sch]] = await pool.query<RowDataPacket[]>(
+              `SELECT extended_dates_json FROM case_round_schedules WHERE case_id = ? LIMIT 1`,
+              [caseId],
+            );
+            const ext = parseWizardJsonField<Record<string, string>>(sch?.extended_dates_json as any) ?? {};
+            await pool.query(`UPDATE case_round_schedules SET extended_dates_json = ? WHERE case_id = ?`, [
+              JSON.stringify({ ...ext, ...r.extended_dates }),
+              caseId,
+            ]);
+          }
+        }
         applied++;
       } catch (e: any) {
         failures.push({ line: r.line, error: String(e?.message || e).slice(0, 200) });
@@ -42301,7 +42365,7 @@ export async function runRoundImport(csv: string, opts: { apply: boolean; adminI
        VALUES ('admin', ?, 'clients.round_import', 'client', 0, ?, ?)`,
       [
         opts.adminId,
-        JSON.stringify({ applied, failures: failures.length, rows: rows.filter((x) => x.status === "change").map((x) => ({ client_id: x.client_id, from: x.from_stage, to: x.to_stage, start: x.start_date })) }),
+        JSON.stringify({ applied, failures: failures.length, rows: rows.filter((x) => x.status === "change").map((x) => ({ client_id: x.client_id, from: x.from_stage, to: x.to_stage, start: x.start_date, round: Number(x.input.round.replace(/^r(ound)?\s*/i, "")), ...(x.max_rounds ? { max_rounds: x.max_rounds } : {}), ...(x.extended_dates ? { extended_dates: x.extended_dates } : {}) })) }),
         failures.length ? "warning" : "success",
       ],
     );
@@ -43316,7 +43380,8 @@ export function normalizeVoiceClientEvent(body: unknown): VoiceClientEventRow | 
 
 export type HolidayKey = "new_year" | "valentines" | "mothers_day" | "fathers_day" | "independence_day" | "thanksgiving" | "christmas";
 export const HOLIDAY_KEYS: HolidayKey[] = ["new_year", "valentines", "mothers_day", "fathers_day", "independence_day", "thanksgiving", "christmas"];
-export const HOLIDAY_GREETING_CLIENT_STATUSES = ["active", "onboarding", "paused", "funding", "prospect", "pending_payment"] as const;
+/** paused / blocked are excluded: a staff hold stops every automated client message. */
+export const HOLIDAY_GREETING_CLIENT_STATUSES = ["active", "onboarding", "funding", "prospect", "pending_payment"] as const;
 /** Clients must have texted us within this many months (compliance: existing two-way relationship). */
 export const HOLIDAY_GREETING_RECENT_TEXT_MONTHS = 12;
 const HOLIDAY_GREETING_BATCH = 30;
@@ -56199,8 +56264,10 @@ async function maybeAutoAdvanceDocsReadyFromTasks(opts: {
     adminId: opts.adminId,
     notes: "Auto-advanced: all required tasks approved",
   });
+  // Never lift a staff hold: paused / blocked stay as set until someone clicks Resume.
   await pool.query<ResultSetHeader>(
-    `UPDATE clients SET status = 'active' WHERE id = ? AND status <> 'active'`,
+    `UPDATE clients SET status = 'active'
+     WHERE id = ? AND status <> 'active' AND status NOT IN ('paused','blocked')`,
     [opts.clientId],
   );
   triggerReminderFlow("docs_ready", opts.clientId).catch((e) =>
@@ -63905,7 +63972,8 @@ function buildApp() {
         }
         // Move into CR Prospect column (no enrolled case yet)
         await pool.query<ResultSetHeader>(
-          `UPDATE clients SET status = 'prospect', pipeline_stage = 'prospect'
+          `UPDATE clients SET status = IF(status IN ('paused','blocked'), status, 'prospect'),
+             pipeline_stage = 'prospect'
          WHERE id = ?`,
           [clientId],
         );
@@ -69127,6 +69195,13 @@ function buildApp() {
 
       if (existing) {
         clientId = Number(existing.id);
+        // A staff block must never be lifted by a self-service link.
+        if (String(existing.status) === "blocked") {
+          await conn.rollback();
+          return res
+            .status(403)
+            .json({ error: CLIENT_BLOCKED_MESSAGE, code: "account_blocked" });
+        }
         if (await clientHasEnrolledActiveCase(clientId, conn)) {
           await conn.rollback();
           return res.status(409).json({
@@ -69149,7 +69224,7 @@ function buildApp() {
              preferred_language = ?,
              assigned_admin_id = COALESCE(assigned_admin_id, ?),
              package_id = ?,
-             status = 'onboarding',
+             status = IF(status = 'paused', 'paused', 'onboarding'),
              pipeline_stage = 'new_client',
              pipeline_stage_changed_at = NOW(),
              referral_category = COALESCE(?, referral_category),

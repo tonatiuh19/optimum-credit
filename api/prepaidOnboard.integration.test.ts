@@ -320,4 +320,51 @@ describe("prepaid onboard invites — HTTP", () => {
     expect(clients[0].status).toBe("onboarding");
     expect(clients[0].pipeline_stage).toBe("new_client");
   }, 60_000);
+
+  it("refuses a blocked prospect and keeps the staff block", async () => {
+    const email = `${RUN_ID}-blocked@example.test`;
+    const lead = await request(app)
+      .post("/api/public/prospect-lead")
+      .send({
+        first_name: "Maria",
+        last_name: "Lopez",
+        email,
+        phone: "+15555550189",
+        source_label: "web_analysis",
+      })
+      .expect(200);
+    const prospectId = Number(lead.body.client_id);
+    clientIds.push(prospectId);
+
+    await request(app)
+      .post(`/api/admin/clients/${prospectId}/pause`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ paused: true, hold_status: "blocked", reason: `test ${RUN_ID}` })
+      .expect(200);
+
+    const minted = await request(app)
+      .post("/api/admin/prepaid-onboard-invites")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        package_id: packageId,
+        paid_amount_cents: 30000,
+        payment_method: "zelle",
+        staff_notes: `blocked ${RUN_ID}`,
+      })
+      .expect(201);
+
+    const refused = await request(app)
+      .post(`/api/public/prepaid-onboard/${String(minted.body.invite.token)}`)
+      .send({ first_name: "Maria", last_name: "Lopez", email, phone: "+15555550189" })
+      .expect(403);
+    expect(refused.body.code).toBe("account_blocked");
+    expect(refused.body.token).toBeUndefined();
+
+    const [clients] = await pool.query<RowDataPacket[]>(
+      `SELECT status, pipeline_stage FROM clients WHERE id = ?`,
+      [prospectId],
+    );
+    expect(clients[0].status).toBe("blocked");
+    expect(clients[0].pipeline_stage).toBe("prospect");
+  }, 60_000);
 });

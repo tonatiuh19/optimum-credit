@@ -123,6 +123,7 @@ export function RoundImportDialog({ open, onOpenChange, onApplied }: { open: boo
                       <th className="px-2 py-1.5">{t("roundImport.col.client")}</th>
                       <th className="px-2 py-1.5">{t("roundImport.col.change")}</th>
                       <th className="px-2 py-1.5">{t("roundImport.col.start")}</th>
+                      <th className="px-2 py-1.5">{t("roundImport.col.next")}</th>
                       <th className="px-2 py-1.5">{t("roundImport.col.status")}</th>
                     </tr>
                   </thead>
@@ -135,6 +136,15 @@ export function RoundImportDialog({ open, onOpenChange, onApplied }: { open: boo
                           {r.to_stage ? `${stageLabel(r.from_stage)} → ${stageLabel(r.to_stage)}` : "—"}
                         </td>
                         <td className="px-2 py-1.5 whitespace-nowrap">{r.start_date ?? "—"}</td>
+                        <td className="px-2 py-1.5 whitespace-nowrap" data-testid={`round-import-next-${r.line}`}>
+                          {r.next_round ? (
+                            <span className={cn(r.next_round.round > 5 && "font-semibold text-primary")}>
+                              {t("roundImport.nextRound", { round: r.next_round.round, date: r.next_round.date })}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="px-2 py-1.5">
                           <span className={cn("font-semibold", r.status === "change" ? "text-primary" : r.status === "same" ? "text-muted-foreground" : "text-destructive")}>
                             {t(`roundImport.summary.${r.status}`)}

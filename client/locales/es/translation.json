@@ -349,6 +349,18 @@
       "round": "Ronda {{n}}",
       "extended": "Extendido",
       "extendedHint": "Programa extendido — más allá de las 5 rondas estándar"
+    },
+    "statusFilterBlocked": "Bloqueado (portal cerrado)",
+    "accessHeading": "Portal y automatizaciones",
+    "holdBanner": {
+      "blocked": {
+        "title": "Cliente bloqueado",
+        "body": "El acceso al portal está cerrado y se detuvieron todos los mensajes automáticos. Los mensajes del equipo sí se envían. Usa Reanudar para restaurar el acceso."
+      },
+      "paused": {
+        "title": "Cliente en pausa",
+        "body": "Se detuvieron todos los mensajes automáticos. El cliente aún puede entrar al portal. Usa Reanudar para activar las automatizaciones de nuevo."
+      }
     }
   },
   "adminContacts": {
@@ -4283,7 +4295,7 @@
     },
     "viewAria": "Vista de clientes",
     "allClients": "Todos",
-    "blockedTab": "Bloqueados",
+    "blockedTab": "Bloqueados en CRC",
     "everything": "Todos los bloqueados",
     "stalledChip": "Detenidos 35d+",
     "fix": {
@@ -4314,7 +4326,8 @@
       "errors": {
         "reason": "Elige un motivo"
       }
-    }
+    },
+    "blockedTabHint": "Alertas de Credit Repair Cloud y expedientes estancados. No bloquea el portal; para eso usa Bloquear en el menú ⋯ del cliente."
   },
   "roundImport": {
     "button": "Importar rondas de CRC",
@@ -4342,7 +4355,8 @@
       "client": "Cliente",
       "change": "Ronda",
       "start": "Inicio CRC",
-      "status": "Resultado"
+      "status": "Resultado",
+      "next": "Siguiente ronda"
     },
     "confirm": {
       "title": "¿Sobrescribir las rondas de {{count}} clientes?",
@@ -4351,7 +4365,8 @@
       "dates": "Todas las fechas de fin de ronda se recalculan desde la fecha de inicio de CRC (+30 días por ronda); las fechas actuales se pierden.",
       "silent": "No se envía ningún mensaje a clientes, referidos ni calendarios.",
       "go": "Sí, sobrescribir {{count}} clientes"
-    }
+    },
+    "nextRound": "R{{round}} · {{date}}"
   },
   "roundCompleted": {
     "button": "Ronda terminada",

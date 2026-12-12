@@ -1531,6 +1531,12 @@ export interface RoundImportRow {
   from_stage?: string;
   to_stage?: string;
   start_date?: string | null;
+  /** Rounds 6+ end dates saved to the schedule (round > 5 with a start date). */
+  extended_dates?: Record<string, string> | null;
+  /** Program extended so it reaches the round after the imported one. */
+  max_rounds?: { from: number; to: number } | null;
+  /** First round end on/after today (else the last one). */
+  next_round?: { round: number; date: string } | null;
 }
 export interface RoundImportResult {
   ok: true;
