@@ -68,6 +68,10 @@ import type {
   EventCheckInMethod,
   EventRegistrationStatus,
   EventSessionResult,
+  EventPrintedQr,
+  EventPrintedQrSessionOption,
+  EventPrintedQrsResponse,
+  EventSessionStatus,
   AdminNotifyChannel,
   AdminNotificationPrefs,
   AdminNotifyEventToggles,
@@ -3288,6 +3292,7 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "update_lead_signals",
   "import_event_signin_sheet",
   "event_check_in",
+  "attach_printed_qr",
   "approve_round_report",
   "rebuild_round_report",
   "update_holiday_greeting",
@@ -5607,6 +5612,28 @@ export const ADMIN_AI_TOOLS: Array<{
         confirm_phrase: { type: "string" },
       },
       required: ["session_id", "rows"],
+    },
+  },
+  {
+    name: "list_printed_qrs",
+    description:
+      "QR codes already printed on physical material (e.g. the Groundwork banner → ofgllc.com/e/ofy/s/ofy-chino-1001, the tent → ofgllc.com homepage): where each sends people right now (attached event or its default page), the attached session and whether it is still live, scan counts, plus the upcoming sessions they can be attached to (qr_id / session_id for attach_printed_qr). Read-only.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "attach_printed_qr",
+    description:
+      "Point a printed QR at ONE upcoming event session (session_id), or back to its default page (detach=true). The banner redirects scans to the session's sign-up page; the homepage (tent) QR shows the event as a popup on ofgllc.com instead of redirecting everyone. When the session ends or is cancelled the QR returns to its default by itself. The event must already exist (create it in Admin → Event Marketing). ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        qr_id: { type: "integer", description: "From list_printed_qrs" },
+        session_id: { type: "integer", description: "Upcoming session id from list_printed_qrs" },
+        detach: { type: "boolean", description: "true = send the QR back to its default page (omit session_id)" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["qr_id"],
     },
   },
   {
@@ -19546,6 +19573,69 @@ async function executeAdminAiTool(
       const out = await importEventSignInSheetCore(sessionId, rows);
       if (out.status === 200 && out.body?.detail) delete out.body.detail; // big; staff see it in the CRM
       return coreResult(out);
+    }
+
+    if (name === "list_printed_qrs") {
+      if (scope) return { ok: false, error: "forbidden", message: "Printed QR codes are not available to affiliate accounts" };
+      const out = await loadPrintedQrsCore();
+      if (out.status !== 200) return coreResult(out);
+      const body = out.body as EventPrintedQrsResponse;
+      return {
+        ok: true,
+        data: {
+          qrs: body.qrs.map((q) => ({
+            qr_id: q.id,
+            label: q.label,
+            printed_url: `https://www.ofgllc.com${q.path === "/" ? "" : q.path}`,
+            behavior: q.is_home ? "homepage popup (no redirect)" : "redirect",
+            now_goes_to: q.current_target,
+            via: q.current_via,
+            attached_session: q.session
+              ? { session_id: q.session.id, title: q.session.title_en, starts_at: q.session.starts_at, company: q.session.company_name, still_live: q.session.is_live }
+              : null,
+            default_page: q.fallback_url,
+            scans: q.is_home ? null : q.scan_count,
+          })),
+          upcoming_sessions: body.sessions.map((x) => ({
+            session_id: x.id,
+            title: x.title_en,
+            starts_at: x.starts_at,
+            company: x.company_name,
+            page: x.public_path,
+          })),
+          href: "/admin/event-marketing",
+        },
+      };
+    }
+
+    if (name === "attach_printed_qr") {
+      const qrId = Number(args.qr_id) || 0;
+      if (!qrId) return { ok: false, error: "invalid_args", message: "qr_id is required (see list_printed_qrs)" };
+      const detach = args.detach === true || args.detach === "true";
+      const sessionArg = detach ? null : Number(args.session_id) || 0;
+      if (!detach && !sessionArg) {
+        return { ok: false, error: "invalid_args", message: "Give session_id (see list_printed_qrs upcoming_sessions) or detach=true" };
+      }
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) {
+        const chk = await checkPrintedQrAttach(qrId, sessionArg);
+        if ("error" in chk) return { ok: false, error: chk.status === 404 ? "not_found" : "invalid_args", message: chk.error };
+        const cur = mapPrintedQrRow(chk.current);
+        return {
+          ok: true,
+          dry_run: true,
+          preview: {
+            qr: cur.label,
+            now_goes_to: cur.current_target,
+            will_go_to: chk.sessionId ? chk.sessionTitle : `default page (${cur.fallback_url})`,
+            note: cur.is_home
+              ? "Homepage QR: ofgllc.com shows the event as a popup with Register / Continue; it does not redirect."
+              : "Takes effect on the next scan; returns to the default page by itself when the event ends.",
+          },
+          message: (confirmed as { message?: string }).message,
+        };
+      }
+      return coreResult(await attachPrintedQrCore(qrId, sessionArg, ctx.adminId));
     }
 
     if (name === "event_check_in") {
@@ -39388,6 +39478,228 @@ function eventDateTimeIso(v: unknown): string {
   }
   const s = String(v ?? "").replace(" ", "T");
   return s.length >= 19 ? s.slice(0, 19) : s;
+}
+
+// ─── Printed event QRs (event_printed_qrs) ───────────────────────────────────
+// QRs already printed on banners/tents encode a fixed path. Admins attach one
+// event session to each; while that session is live the QR goes to its
+// registration page, otherwise to fallback_url. No reprint, no deploy.
+
+/** Paths whose printed QR is resolved server-side (must match vercel.json). */
+export const PRINTED_QR_REDIRECT_PATHS = ["/e/ofy/s/ofy-chino-1001"] as const;
+/** Last-resort target for the Chino banner if the DB is unreachable. */
+const PRINTED_QR_EMERGENCY_FALLBACK = "https://www.ofgllc.com/get-credit-report";
+/** A session with no ends_at stays "live" this long after it starts. */
+const PRINTED_QR_DEFAULT_SESSION_HOURS = 6;
+
+export function normalizePrintedQrPath(p: unknown): string {
+  let s = String(p ?? "").trim().split("?")[0].split("#")[0];
+  if (!s.startsWith("/")) s = `/${s}`;
+  if (s.length > 1) s = s.replace(/\/+$/, "");
+  return s.toLowerCase();
+}
+
+export interface PrintedQrSessionInfo {
+  status: string;
+  starts_at: string; // LA wall clock, YYYY-MM-DDTHH:mm:ss
+  ends_at: string | null;
+  company_slug: string;
+  company_active: boolean;
+  short_code: string;
+}
+
+/**
+ * True when an attached session should still receive QR traffic: scheduled,
+ * its company active, and not yet over (ends_at, or starts_at + 6h) in LA time.
+ */
+export function printedQrSessionIsLive(
+  s: PrintedQrSessionInfo | null,
+  laNowIso: string,
+): boolean {
+  if (!s || s.status !== "scheduled" || !s.company_active) return false;
+  const end = s.ends_at
+    ? s.ends_at
+    : (() => {
+        const d = new Date(`${s.starts_at.slice(0, 19)}Z`);
+        if (Number.isNaN(d.getTime())) return "";
+        d.setUTCHours(d.getUTCHours() + PRINTED_QR_DEFAULT_SESSION_HOURS);
+        return d.toISOString().slice(0, 19);
+      })();
+  return !!end && end.slice(0, 19) >= laNowIso.slice(0, 19);
+}
+
+/** Where a printed QR sends people right now. */
+export function printedQrTarget(
+  fallbackUrl: string,
+  s: PrintedQrSessionInfo | null,
+  laNowIso: string,
+): { url: string; via: "session" | "fallback" } {
+  if (printedQrSessionIsLive(s, laNowIso)) {
+    return { url: eventSessionPublicPath(s!.company_slug, s!.short_code), via: "session" };
+  }
+  return { url: fallbackUrl || "/", via: "fallback" };
+}
+
+const PRINTED_QR_SELECT = `
+  SELECT q.id, q.path, q.label, q.session_id, q.fallback_url, q.scan_count, q.last_scan_at,
+         q.updated_at, q.updated_by_admin_id,
+         s.status AS s_status, s.starts_at AS s_starts_at, s.ends_at AS s_ends_at,
+         s.short_code AS s_short_code, s.title_en AS s_title_en, s.title_es AS s_title_es,
+         s.location_en AS s_location_en, s.location_es AS s_location_es,
+         c.slug AS c_slug, c.name AS c_name, c.is_active AS c_active
+  FROM event_printed_qrs q
+  LEFT JOIN event_sessions s ON s.id = q.session_id
+  LEFT JOIN event_companies c ON c.id = s.company_id`;
+
+function printedQrSessionFromRow(r: RowDataPacket): PrintedQrSessionInfo | null {
+  if (r.session_id == null || r.s_short_code == null) return null;
+  return {
+    status: String(r.s_status),
+    starts_at: eventDateTimeIso(r.s_starts_at),
+    ends_at: r.s_ends_at ? eventDateTimeIso(r.s_ends_at) : null,
+    company_slug: String(r.c_slug || ""),
+    company_active: Number(r.c_active) === 1,
+    short_code: String(r.s_short_code),
+  };
+}
+
+function laNowIsoForPrintedQr(): string {
+  return eventDateTimeIso(laWallClockAsUtcDate());
+}
+
+function mapPrintedQrRow(r: RowDataPacket): EventPrintedQr {
+  const s = printedQrSessionFromRow(r);
+  const nowIso = laNowIsoForPrintedQr();
+  const target = printedQrTarget(String(r.fallback_url), s, nowIso);
+  const path = String(r.path);
+  return {
+    id: Number(r.id),
+    path,
+    label: String(r.label),
+    is_home: path === "/",
+    fallback_url: String(r.fallback_url),
+    session: s
+      ? {
+          id: Number(r.session_id),
+          title_en: String(r.s_title_en || ""),
+          title_es: String(r.s_title_es || ""),
+          starts_at: s.starts_at,
+          ends_at: s.ends_at,
+          status: s.status as EventSessionStatus,
+          company_name: String(r.c_name || ""),
+          public_path: eventSessionPublicPath(s.company_slug, s.short_code),
+          is_live: printedQrSessionIsLive(s, nowIso),
+        }
+      : null,
+    current_target: target.url,
+    current_via: target.via,
+    scan_count: Number(r.scan_count || 0),
+    last_scan_at: r.last_scan_at ? eventDateTimeIso(r.last_scan_at) : null,
+    updated_at: r.updated_at ? eventDateTimeIso(r.updated_at) : null,
+  };
+}
+
+/** List printed QRs + upcoming sessions they can be attached to (CRM + MCP). */
+async function loadPrintedQrsCore(): Promise<{ status: number; body: any }> {
+  try {
+    const [rows] = await pool.query<RowDataPacket[]>(`${PRINTED_QR_SELECT} ORDER BY q.id ASC`);
+    const nowSql = laNowIsoForPrintedQr().replace("T", " ");
+    const [sessions] = await pool.query<RowDataPacket[]>(
+      `SELECT s.id, s.short_code, s.title_en, s.title_es, s.starts_at, c.slug AS c_slug, c.name AS c_name
+       FROM event_sessions s JOIN event_companies c ON c.id = s.company_id
+       WHERE s.status = 'scheduled' AND c.is_active = 1
+         AND COALESCE(s.ends_at, DATE_ADD(s.starts_at, INTERVAL ${PRINTED_QR_DEFAULT_SESSION_HOURS} HOUR)) >= ?
+       ORDER BY s.starts_at ASC LIMIT 200`,
+      [nowSql],
+    );
+    const body: EventPrintedQrsResponse = {
+      qrs: rows.map(mapPrintedQrRow),
+      sessions: sessions.map((x) => ({
+        id: Number(x.id),
+        company_name: String(x.c_name || ""),
+        title_en: String(x.title_en || ""),
+        title_es: String(x.title_es || ""),
+        starts_at: eventDateTimeIso(x.starts_at),
+        public_path: eventSessionPublicPath(String(x.c_slug), String(x.short_code)),
+      })),
+    };
+    return { status: 200, body };
+  } catch (err: any) {
+    console.error("[admin:printed-qrs]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to load printed QR codes" } };
+  }
+}
+
+/**
+ * Validate an attach/detach without saving: the QR exists and the session (if
+ * any) is scheduled, not over, and its company active.
+ */
+async function checkPrintedQrAttach(
+  id: number,
+  rawSessionId: unknown,
+): Promise<{ ok: false; status: number; error: string } | { ok: true; current: RowDataPacket; sessionId: number | null; sessionTitle: string | null }> {
+  if (!id || !Number.isInteger(id) || id <= 0) return { ok: false, status: 400, error: "Invalid QR id" };
+  if (rawSessionId === undefined) return { ok: false, status: 400, error: "session_id is required (null to detach)" };
+  const sessionId = rawSessionId === null || rawSessionId === "" ? null : Number(rawSessionId);
+  if (sessionId !== null && (!Number.isInteger(sessionId) || sessionId <= 0)) {
+    return { ok: false, status: 400, error: "Invalid session_id" };
+  }
+  const [cur] = await pool.query<RowDataPacket[]>(`${PRINTED_QR_SELECT} WHERE q.id = ? LIMIT 1`, [id]);
+  if (!cur[0]) return { ok: false, status: 404, error: "QR code not found" };
+  if (sessionId === null) return { ok: true, current: cur[0], sessionId, sessionTitle: null };
+  const [srows] = await pool.query<RowDataPacket[]>(
+    `SELECT s.status, s.starts_at, s.ends_at, s.short_code, s.title_en, c.slug AS company_slug, c.is_active
+     FROM event_sessions s JOIN event_companies c ON c.id = s.company_id WHERE s.id = ? LIMIT 1`,
+    [sessionId],
+  );
+  const sr = srows[0];
+  if (!sr) return { ok: false, status: 404, error: "Event session not found" };
+  const live = printedQrSessionIsLive(
+    {
+      status: String(sr.status),
+      starts_at: eventDateTimeIso(sr.starts_at),
+      ends_at: sr.ends_at ? eventDateTimeIso(sr.ends_at) : null,
+      company_slug: String(sr.company_slug),
+      company_active: Number(sr.is_active) === 1,
+      short_code: String(sr.short_code),
+    },
+    laNowIsoForPrintedQr(),
+  );
+  if (!live) {
+    return { ok: false, status: 400, error: "That session is over, cancelled, or its company is inactive. Pick an upcoming session." };
+  }
+  return { ok: true, current: cur[0], sessionId, sessionTitle: String(sr.title_en || "") };
+}
+
+/** Attach a printed QR to one session (or detach with null). Audited. */
+async function attachPrintedQrCore(
+  id: number,
+  rawSessionId: unknown,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+  try {
+    const chk = await checkPrintedQrAttach(id, rawSessionId);
+    if ("error" in chk) return { status: chk.status, body: { error: chk.error } };
+    await pool.query(`UPDATE event_printed_qrs SET session_id = ?, updated_by_admin_id = ? WHERE id = ?`, [
+      chk.sessionId,
+      adminId,
+      id,
+    ]);
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'event_printed_qr.updated', 'event_printed_qr', ?, ?, 'success')`,
+      [
+        adminId,
+        id,
+        JSON.stringify({ path: chk.current.path, from_session_id: chk.current.session_id ?? null, to_session_id: chk.sessionId }),
+      ],
+    );
+    const [rows] = await pool.query<RowDataPacket[]>(`${PRINTED_QR_SELECT} WHERE q.id = ? LIMIT 1`, [id]);
+    return { status: 200, body: { qr: mapPrintedQrRow(rows[0]) } };
+  } catch (err: any) {
+    console.error("[admin:printed-qrs:update]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to update the QR code" } };
+  }
 }
 
 function formatEventSessionWhen(
@@ -59689,6 +60001,62 @@ function buildApp() {
   app.get(["/go/enroll-complex", "/api/public/go/enroll-complex"], (_req, res) => {
     res.redirect(302, OFG_ENROLL_TARGETS.complex);
   });
+  /**
+   * Printed event QRs (event_printed_qrs): the banner QRs encode fixed paths
+   * that vercel.json routes here. Resolves the attached live event session,
+   * else the QR's fallback. `/api/public/printed-qr/go?path=` serves local dev.
+   */
+  const printedQrRedirect = async (req: Request, res: Response) => {
+    const path = normalizePrintedQrPath(
+      req.path.startsWith("/api/") ? req.query.path : req.path,
+    );
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const [rows] = await pool.query<RowDataPacket[]>(
+        `${PRINTED_QR_SELECT} WHERE q.path = ? AND q.path <> '/' LIMIT 1`,
+        [path],
+      );
+      const r = rows[0];
+      if (!r) {
+        return res.redirect(302, path === "/e/ofy/s/ofy-chino-1001" ? PRINTED_QR_EMERGENCY_FALLBACK : "/");
+      }
+      const target = printedQrTarget(String(r.fallback_url), printedQrSessionFromRow(r), laNowIsoForPrintedQr());
+      await pool
+        .query(`UPDATE event_printed_qrs SET scan_count = scan_count + 1, last_scan_at = NOW() WHERE id = ?`, [r.id])
+        .catch((e) => console.error("[printed-qr:scan-count]", e?.message ?? e));
+      res.redirect(302, target.url);
+    } catch (err: any) {
+      console.error("[printed-qr:redirect]", err?.message ?? err);
+      res.redirect(302, PRINTED_QR_EMERGENCY_FALLBACK);
+    }
+  };
+  app.get([...PRINTED_QR_REDIRECT_PATHS, ...PRINTED_QR_REDIRECT_PATHS.map((x) => `${x}/`)], printedQrRedirect);
+  app.get("/api/public/printed-qr/go", printedQrRedirect);
+  /** Homepage spotlight: the tent QR is plain ofgllc.com, so the event is shown on the homepage. */
+  app.get("/api/public/printed-qr/home", async (_req, res) => {
+    try {
+      const [rows] = await pool.query<RowDataPacket[]>(`${PRINTED_QR_SELECT} WHERE q.path = '/' LIMIT 1`);
+      const r = rows[0];
+      const s = r ? printedQrSessionFromRow(r) : null;
+      if (!r || !s || !printedQrSessionIsLive(s, laNowIsoForPrintedQr())) {
+        return res.json({ spotlight: null });
+      }
+      res.json({
+        spotlight: {
+          title_en: String(r.s_title_en || ""),
+          title_es: String(r.s_title_es || r.s_title_en || ""),
+          starts_at: s.starts_at,
+          location_en: r.s_location_en ? String(r.s_location_en) : null,
+          location_es: r.s_location_es ? String(r.s_location_es) : r.s_location_en ? String(r.s_location_en) : null,
+          company_name: String(r.c_name || ""),
+          url: eventSessionPublicPath(s.company_slug, s.short_code),
+        },
+      });
+    } catch (err: any) {
+      console.error("[printed-qr:home]", err?.message ?? err);
+      res.json({ spotlight: null });
+    }
+  });
   app.get("/api/ping", (_req, res) => {
     res.json({ message: "pong" });
   });
@@ -62991,6 +63359,28 @@ function buildApp() {
     const out = await loadEventCompanyResultsCore(Number(req.params.id));
     res.status(out.status).json(out.body);
   },
+  );
+
+  // ── Printed QRs: attach a QR that is already printed to one event session ──
+  // Same cores back the MCP tools list_printed_qrs / attach_printed_qr.
+  app.get(
+    "/api/admin/event-marketing/printed-qrs",
+    requireAdmin,
+    denyAffiliateAccess,
+    async (_req, res) => {
+      const out = await loadPrintedQrsCore();
+      res.status(out.status).json(out.body);
+    },
+  );
+
+  app.patch(
+    "/api/admin/event-marketing/printed-qrs/:id",
+    requireAdmin,
+    denyAffiliateAccess,
+    async (req: AuthedRequest, res) => {
+      const out = await attachPrintedQrCore(Number(req.params.id), (req.body || {}).session_id, req.auth?.id ?? null);
+      res.status(out.status).json(out.body);
+    },
   );
 
   // ============================================================================

@@ -3317,6 +3317,26 @@
       "required": "Required",
       "invalidPhone": "Enter a valid 10-digit phone number",
       "invalidEmail": "Enter a valid email"
+    },
+    "printedQr": {
+      "title": "Printed QR codes",
+      "description": "QRs already printed on banners and tents. Attach one to an event and every scan goes to that event's sign-up page until it ends — no reprint needed.",
+      "loading": "Loading printed QR codes…",
+      "attachLabel": "Send scans to",
+      "noEvent": "No event — use the default page",
+      "noSessions": "No upcoming sessions. Create one under a company below, then attach it here.",
+      "scans_one": "{{count}} scan",
+      "scans_other": "{{count}} scans",
+      "nowEvent": "Scans now go to “{{title}}” ({{path}})",
+      "nowDefault": "Scans now go to the default page: {{url}}",
+      "nowHomeEvent": "ofgllc.com visitors now see “{{title}}” first, with a Register button",
+      "nowHomeDefault": "ofgllc.com shows the normal homepage",
+      "eventOver": "“{{title}}” already ended or was cancelled, so the default is used again."
+    },
+    "spotlight": {
+      "badge": "Upcoming event",
+      "register": "Register now",
+      "continue": "Continue to site"
     }
   },
   "adminPeople": {

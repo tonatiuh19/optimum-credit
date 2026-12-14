@@ -8,6 +8,9 @@ import type {
   EventCompanyResults,
   EventImportResponse,
   EventImportRow,
+  EventPrintedQr,
+  EventPrintedQrsResponse,
+  PublicHomeEventSpotlight,
   EventFormField,
   EventFormFieldType,
   EventQrSource,
@@ -65,6 +68,14 @@ interface EventMarketingState {
   checkInSubmitting: boolean;
   checkInStatus: PublicEventCheckInResponse["status"] | null;
   checkInSubmitError: string | null;
+
+  // Printed QRs (banner / tent) attached to an event
+  printedQrs: EventPrintedQr[];
+  printedQrSessions: EventPrintedQrsResponse["sessions"];
+  printedQrsLoading: boolean;
+  printedQrsError: string | null;
+  printedQrSavingId: number | null;
+  homeSpotlight: PublicHomeEventSpotlight["spotlight"];
 }
 
 const initialState: EventMarketingState = {
@@ -97,6 +108,13 @@ const initialState: EventMarketingState = {
   checkInSubmitting: false,
   checkInStatus: null,
   checkInSubmitError: null,
+
+  printedQrs: [],
+  printedQrSessions: [],
+  printedQrsLoading: false,
+  printedQrsError: null,
+  printedQrSavingId: null,
+  homeSpotlight: null,
 };
 
 // ─── Public thunks ────────────────────────────────────────────────────────────
@@ -553,6 +571,47 @@ export const submitPublicCheckIn = createAsyncThunk(
   },
 );
 
+// ─── Printed QRs ──────────────────────────────────────────────────────────────
+
+export const fetchPrintedQrs = createAsyncThunk(
+  "eventMarketing/fetchPrintedQrs",
+  async (_, { rejectWithValue }) => {
+    try {
+      const { data } = await api.get<EventPrintedQrsResponse>("/admin/event-marketing/printed-qrs");
+      return data;
+    } catch (err) {
+      return rejectWithValue(formatAxiosError(err, "Could not load printed QR codes."));
+    }
+  },
+);
+
+export const updatePrintedQr = createAsyncThunk(
+  "eventMarketing/updatePrintedQr",
+  async (args: { id: number; sessionId: number | null }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.patch<{ qr: EventPrintedQr }>(
+        `/admin/event-marketing/printed-qrs/${args.id}`,
+        { session_id: args.sessionId },
+      );
+      return data.qr;
+    } catch (err) {
+      return rejectWithValue(formatAxiosError(err, "Could not update the QR code."));
+    }
+  },
+);
+
+export const fetchHomeEventSpotlight = createAsyncThunk(
+  "eventMarketing/fetchHomeSpotlight",
+  async () => {
+    try {
+      const { data } = await publicApi.get<PublicHomeEventSpotlight>("/public/printed-qr/home");
+      return data.spotlight;
+    } catch {
+      return null; // never block the homepage
+    }
+  },
+);
+
 // ─── Slice ────────────────────────────────────────────────────────────────────
 
 const eventMarketingSlice = createSlice({
@@ -576,6 +635,36 @@ const eventMarketingSlice = createSlice({
     },
   },
   extraReducers: (builder) => {
+    builder
+      .addCase(fetchPrintedQrs.pending, (state) => {
+        state.printedQrsLoading = true;
+        state.printedQrsError = null;
+      })
+      .addCase(fetchPrintedQrs.fulfilled, (state, action) => {
+        state.printedQrsLoading = false;
+        state.printedQrs = action.payload.qrs;
+        state.printedQrSessions = action.payload.sessions;
+      })
+      .addCase(fetchPrintedQrs.rejected, (state, action) => {
+        state.printedQrsLoading = false;
+        state.printedQrsError = (action.payload as string) || action.error.message || "Failed to load";
+      })
+      .addCase(updatePrintedQr.pending, (state, action) => {
+        state.printedQrSavingId = action.meta.arg.id;
+        state.printedQrsError = null;
+      })
+      .addCase(updatePrintedQr.fulfilled, (state, action) => {
+        state.printedQrSavingId = null;
+        const i = state.printedQrs.findIndex((q) => q.id === action.payload.id);
+        if (i >= 0) state.printedQrs[i] = action.payload;
+      })
+      .addCase(updatePrintedQr.rejected, (state, action) => {
+        state.printedQrSavingId = null;
+        state.printedQrsError = (action.payload as string) || action.error.message || "Failed to save";
+      })
+      .addCase(fetchHomeEventSpotlight.fulfilled, (state, action) => {
+        state.homeSpotlight = action.payload;
+      });
     builder
       .addCase(fetchPublicEventCompanies.pending, (state) => {
         state.publicLoading = true;

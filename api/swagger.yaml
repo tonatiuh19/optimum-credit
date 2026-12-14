@@ -1486,6 +1486,67 @@ paths:
                 properties:
                   free_report_enabled: { type: boolean }
 
+  /public/printed-qr/go:
+    get:
+      tags: [Event Marketing]
+      summary: Resolve a printed event QR (dev/SPA fallback)
+      description: Same as hitting the printed path itself (e.g. /e/ofy/s/ofy-chino-1001, routed to the API by vercel.json). Redirects to the attached live event session page, else the QR's fallback URL. Increments the scan counter.
+      parameters:
+        - { in: query, name: path, required: true, schema: { type: string }, example: /e/ofy/s/ofy-chino-1001 }
+      responses:
+        "302": { description: Redirect to the event session page or the fallback URL }
+  /public/printed-qr/home:
+    get:
+      tags: [Event Marketing]
+      summary: Homepage event spotlight (tent QR)
+      description: Event attached to the homepage printed QR while it is upcoming, else null. Never errors (null on failure).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  spotlight:
+                    nullable: true
+                    type: object
+                    properties:
+                      title_en: { type: string }
+                      title_es: { type: string }
+                      starts_at: { type: string, description: LA wall clock }
+                      location_en: { type: string, nullable: true }
+                      location_es: { type: string, nullable: true }
+                      company_name: { type: string }
+                      url: { type: string }
+  /admin/event-marketing/printed-qrs:
+    get:
+      tags: [Event Marketing]
+      summary: List printed QR codes and attachable upcoming sessions
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ qrs: EventPrintedQr[], sessions: EventPrintedQrSessionOption[] }" }
+  /admin/event-marketing/printed-qrs/{id}:
+    patch:
+      tags: [Event Marketing]
+      summary: Attach a printed QR to one event session (or detach)
+      description: Any admin. The session must be scheduled, not over and its company active. Audited as event_printed_qr.updated. Also available to the admin AI / MCP as list_printed_qrs and attach_printed_qr.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id]
+              properties:
+                session_id: { type: integer, nullable: true, description: null = use the fallback URL }
+      responses:
+        "200": { description: "{ qr: EventPrintedQr }" }
+        "400": { description: Invalid id, or the session is over/cancelled/inactive }
+        "404": { description: QR code or session not found }
   /public/event-marketing:
     get:
       tags: [Event Marketing]

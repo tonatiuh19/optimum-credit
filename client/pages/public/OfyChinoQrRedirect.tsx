@@ -1,13 +1,15 @@
 /**
- * Printed OFY Chino signs (ADU night, communities, Cesar) all encode
- * /e/ofy/s/ofy-chino-1001. Production also 302s this path in vercel.json
- * before the SPA loads; this route covers local dev.
+ * Printed OFY Chino signs (Groundwork banner, ADU night, communities) all
+ * encode /e/ofy/s/ofy-chino-1001. Its destination is set in Admin → Event
+ * Marketing → Printed QR codes (event_printed_qrs). Production routes this
+ * path to the API in vercel.json before the SPA loads; this route covers
+ * local dev and any client-side navigation by asking the same API.
  */
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 
-export const OFY_CHINO_QR_URL = "https://www.ofgllc.com/get-credit-report";
+export const OFY_CHINO_QR_URL = "/api/public/printed-qr/go?path=/e/ofy/s/ofy-chino-1001";
 
 export default function OfyChinoQrRedirect() {
   const { t } = useTranslation();

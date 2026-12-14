@@ -2817,6 +2817,64 @@ export interface CreditAnalysisResult {
 // ============================================================
 export type EventSeriesKind = "in_person" | "online" | "hybrid";
 export type EventSessionStatus = "scheduled" | "cancelled" | "completed";
+
+/** A QR already printed on physical material, attachable to one event session. */
+export interface EventPrintedQr {
+  id: number;
+  /** Path encoded in the printed QR ("/" = the homepage). */
+  path: string;
+  label: string;
+  /** Homepage QR: shown as a spotlight on ofgllc.com instead of a redirect. */
+  is_home: boolean;
+  fallback_url: string;
+  session: {
+    id: number;
+    title_en: string;
+    title_es: string;
+    /** LA wall clock, YYYY-MM-DDTHH:mm:ss */
+    starts_at: string;
+    ends_at: string | null;
+    status: EventSessionStatus;
+    company_name: string;
+    public_path: string;
+    /** False once the session is over/cancelled — the QR then uses fallback_url. */
+    is_live: boolean;
+  } | null;
+  /** Where a scan goes right now. */
+  current_target: string;
+  current_via: "session" | "fallback";
+  scan_count: number;
+  last_scan_at: string | null;
+  updated_at: string | null;
+}
+
+export interface EventPrintedQrSessionOption {
+  id: number;
+  company_name: string;
+  title_en: string;
+  title_es: string;
+  starts_at: string;
+  public_path: string;
+}
+
+export interface EventPrintedQrsResponse {
+  qrs: EventPrintedQr[];
+  /** Upcoming scheduled sessions a QR can be attached to. */
+  sessions: EventPrintedQrSessionOption[];
+}
+
+/** Homepage spotlight for the tent QR (null when nothing live is attached). */
+export interface PublicHomeEventSpotlight {
+  spotlight: {
+    title_en: string;
+    title_es: string;
+    starts_at: string;
+    location_en: string | null;
+    location_es: string | null;
+    company_name: string;
+    url: string;
+  } | null;
+}
 export type EventFormFieldType =
   | "text"
   | "email"

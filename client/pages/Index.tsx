@@ -23,6 +23,7 @@ import { fetchPackages } from "@/store/slices/packagesSlice";
 import PackagesPlanGrid from "@/components/PackagesPlanGrid";
 import CreditAnalysisLeadForm from "@/components/CreditAnalysisLeadForm";
 import { captureAffiliateRef } from "@/lib/affiliateAttribution";
+import HomeEventSpotlight from "@/components/HomeEventSpotlight";
 
 export default function Index() {
   const { t } = useTranslation();
@@ -51,6 +52,7 @@ export default function Index() {
         ogType="website"
         jsonLd={[organizationSchema, localBusinessSchema]}
       />
+      <HomeEventSpotlight />
       {/* Hero Section */}
       {/* ── MOBILE hero (hidden on md+) ──────────────────────────────── */}
       <section className="md:hidden relative overflow-hidden bg-background">

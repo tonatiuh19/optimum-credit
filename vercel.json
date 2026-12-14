@@ -41,10 +41,7 @@
     },
     {
       "src": "^/e/ofy/s/ofy-chino-1001/?$",
-      "status": 302,
-      "headers": {
-        "Location": "https://www.ofgllc.com/get-credit-report"
-      }
+      "dest": "/api/index.ts"
     },
     {
       "src": "/(.*\\.(js|css|json|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot|zip))",

@@ -3317,6 +3317,26 @@
       "required": "Obligatorio",
       "invalidPhone": "Escribe un teléfono válido de 10 dígitos",
       "invalidEmail": "Escribe un correo válido"
+    },
+    "printedQr": {
+      "title": "Códigos QR impresos",
+      "description": "QR que ya están impresos en banners y carpas. Asígnale un evento y cada escaneo irá a la página de registro de ese evento hasta que termine, sin reimprimir.",
+      "loading": "Cargando códigos QR impresos…",
+      "attachLabel": "Enviar escaneos a",
+      "noEvent": "Sin evento — usar la página predeterminada",
+      "noSessions": "No hay sesiones próximas. Crea una en una compañía abajo y asígnala aquí.",
+      "scans_one": "{{count}} escaneo",
+      "scans_other": "{{count}} escaneos",
+      "nowEvent": "Los escaneos van a “{{title}}” ({{path}})",
+      "nowDefault": "Los escaneos van a la página predeterminada: {{url}}",
+      "nowHomeEvent": "Quienes visitan ofgllc.com ven primero “{{title}}” con un botón para registrarse",
+      "nowHomeDefault": "ofgllc.com muestra la página de inicio normal",
+      "eventOver": "“{{title}}” ya terminó o se canceló, así que se usa la predeterminada otra vez."
+    },
+    "spotlight": {
+      "badge": "Próximo evento",
+      "register": "Regístrate",
+      "continue": "Continuar al sitio"
     }
   },
   "adminPeople": {

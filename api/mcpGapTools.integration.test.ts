@@ -31,6 +31,7 @@ let pool: Pool;
 let clientId = 0;
 let companyId = 0;
 let sessionId = 0;
+let printedQrId = 0;
 const extraClients: number[] = [];
 
 const run = (name: string, args: Record<string, unknown>, adminId = CESAR, readOnly = false) =>
@@ -80,6 +81,10 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  if (printedQrId) {
+    await pool.query(`DELETE FROM audit_logs WHERE entity_type = 'event_printed_qr' AND entity_id = ?`, [printedQrId]);
+    await pool.query(`DELETE FROM event_printed_qrs WHERE id = ?`, [printedQrId]);
+  }
   if (companyId) await pool.query(`DELETE FROM event_companies WHERE id = ?`, [companyId]);
   const [extra] = await pool.query<RowDataPacket[]>(`SELECT id FROM clients WHERE last_name LIKE ?`, [`%${RUN}%`]);
   for (const r of extra) extraClients.push(Number(r.id));
@@ -93,6 +98,46 @@ afterAll(async () => {
 }, 60_000);
 
 describe("MCP gap tools", () => {
+
+  it("printed QRs: list, dry-run, attach to a live session, detach (own test QR, never the real banner)", async () => {
+    const [q] = await pool.query<ResultSetHeader>(
+      `INSERT INTO event_printed_qrs (path, label, fallback_url) VALUES (?, 'Vitest QR', 'https://www.ofgllc.com/get-credit-report')`,
+      [`/vitest/${RUN}`],
+    );
+    printedQrId = q.insertId;
+    expect(ADMIN_AI_WRITE_TOOLS.has("attach_printed_qr")).toBe(true);
+    expect(ADMIN_AI_WRITE_TOOLS.has("list_printed_qrs")).toBe(false);
+
+    const list = await run("list_printed_qrs", {});
+    expect(list.ok).toBe(true);
+    expect(list.data.qrs.find((x: any) => x.qr_id === printedQrId)).toMatchObject({ via: "fallback", attached_session: null });
+    expect(list.data.upcoming_sessions.some((x: any) => x.session_id === sessionId)).toBe(true);
+
+    const dry = await run("attach_printed_qr", { qr_id: printedQrId, session_id: sessionId });
+    expect(dry).toMatchObject({ ok: true, dry_run: true, preview: { will_go_to: "Gap Night" } });
+    const [[still]] = await pool.query<RowDataPacket[]>(`SELECT session_id FROM event_printed_qrs WHERE id = ?`, [printedQrId]);
+    expect(still.session_id).toBeNull();
+
+    expect((await run("attach_printed_qr", { qr_id: printedQrId, session_id: sessionId, ...OK }, CESAR, true)).ok).toBe(false);
+    expect((await run("attach_printed_qr", { qr_id: printedQrId })).error).toBe("invalid_args");
+
+    const done = await run("attach_printed_qr", { qr_id: printedQrId, session_id: sessionId, ...OK });
+    expect(done.ok).toBe(true);
+    expect(done.data.qr).toMatchObject({ current_via: "session", current_target: `/e/vt-${RUN}/s/${RUN.slice(0, 32)}` });
+    const [audit] = await pool.query<RowDataPacket[]>(
+      `SELECT actor_id FROM audit_logs WHERE action = 'event_printed_qr.updated' AND entity_id = ?`,
+      [printedQrId],
+    );
+    expect(Number(audit[0]?.actor_id)).toBe(CESAR);
+
+    await pool.query(`UPDATE event_sessions SET status = 'cancelled' WHERE id = ?`, [sessionId]);
+    const cancelled = await run("attach_printed_qr", { qr_id: printedQrId, session_id: sessionId });
+    expect(cancelled.ok).toBe(false);
+    await pool.query(`UPDATE event_sessions SET status = 'scheduled' WHERE id = ?`, [sessionId]);
+
+    const off = await run("attach_printed_qr", { qr_id: printedQrId, detach: true, ...OK });
+    expect(off.data.qr).toMatchObject({ current_via: "fallback", session: null });
+  });
   it("registry: every new tool exists, writes are confirm-gated, client-facing ones ask before sending", () => {
     const names = new Set(ADMIN_AI_TOOLS.map((t) => t.name));
     const writes = ["import_event_signin_sheet", "event_check_in", "approve_round_report", "rebuild_round_report", "set_conversation_status", "assign_conversation", "review_client_document"];

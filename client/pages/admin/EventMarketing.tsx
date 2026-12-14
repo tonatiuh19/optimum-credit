@@ -21,6 +21,7 @@ import { EventResultsPanel } from "@/components/admin/events/EventResultsPanel";
 import { EventImportDialog } from "@/components/admin/events/EventImportDialog";
 import { EventDoorQrDialog } from "@/components/admin/events/EventDoorQrDialog";
 import { EventRegistrationRow } from "@/components/admin/events/EventRegistrationRow";
+import { PrintedQrPanel } from "@/components/admin/events/PrintedQrPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -491,6 +492,8 @@ export default function AdminEventMarketing() {
           </Button>
         }
       />
+
+      <PrintedQrPanel />
 
       {(companiesError || detailError || saveError) && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">

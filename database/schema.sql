@@ -2248,6 +2248,7 @@ CREATE TABLE IF NOT EXISTS `event_sessions` (
   CONSTRAINT `fk_event_sessions_series` FOREIGN KEY (`series_id`) REFERENCES `event_series`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
 CREATE TABLE IF NOT EXISTS `event_form_fields` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `company_id` INT UNSIGNED NOT NULL,

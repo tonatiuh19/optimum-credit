@@ -43,8 +43,13 @@ afterAll(async () => {
   await pool.query(`DELETE FROM client_round_reports WHERE client_id IN (?)`, [all]);
   await pool.query(`DELETE s FROM case_round_schedules s JOIN credit_repair_cases c ON c.id = s.case_id WHERE c.client_id IN (?)`, [all]);
   await pool.query(`DELETE FROM credit_repair_cases WHERE client_id IN (?)`, [all]);
+  // Stored JSON is normalized ("client_id": 1, with a space) — match by value, not text.
   for (const k of ["a", "x"]) {
-    await pool.query(`DELETE FROM audit_logs WHERE action = 'clients.round_import' AND changes_json LIKE ?`, [`%"client_id":${ids[k]}%`]);
+    await pool.query(
+      `DELETE FROM audit_logs WHERE action = 'clients.round_import'
+       AND JSON_CONTAINS(JSON_EXTRACT(changes_json, '$.rows[*].client_id'), CAST(? AS JSON))`,
+      [String(ids[k])],
+    );
   }
   await cleanupIntegrationTestClients(pool, { runId: RUN, clientIds: all });
   await pool.end();

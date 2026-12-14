@@ -339,6 +339,15 @@ A report the self-check holds (`needs_review`) is explained from its actual chec
 - **Results tab** (`EventResultsPanel`): 4 KPI tiles (Registered, Attended + show-up %, New contacts, Became clients + revenue) in `grid-cols-2 lg:grid-cols-4`, then one card per session with a show-up bar (`bg-accent` ≥ 50%, else `bg-primary`) and inline counts; footer note explains automatic reminders/follow-ups.
 - **Public** pages share `EventPublicShell` (gradient background + logo card). Sign-up result card: accent check for registered, primary hourglass for **waitlist**, "already registered" copy on duplicates, outline **Add to my calendar** button (.ics). Door check-in (`/e/checkin/:token`, `EventCheckIn`): big phone field (`h-12 text-lg`), email fallback link, walk-in form, celebratory `PartyPopper` bounce on success, "Check in another person" to reset for the next guest.
 
+## Events: printed QR codes (Dec 14, 2026)
+
+- **Why**: QRs already printed (Groundwork banner → `/e/ofy/s/ofy-chino-1001`, tent → plain `ofgllc.com`) can't be reprinted per event. Table `event_printed_qrs` stores each printed path, an optional attached `session_id` and a `fallback_url`.
+- **Admin** (`PrintedQrPanel`, top of Event Marketing): one card per printed QR (`bg-background`, rounded-xl) with label, the printed URL in mono, scan count (not for the homepage), a Select "Send scans to" (No event / upcoming sessions across all companies) that saves on change, and a target strip: `bg-accent/10` when going to an event, `bg-muted` when on the default. Any admin may change it; each change is audited (`event_printed_qr.updated`).
+- **Auto fallback**: a QR only follows a session while it is scheduled, its company active, and not over (`ends_at`, or `starts_at` + 6h, LA time). After that it returns to `fallback_url` by itself.
+- **Banner path**: `vercel.json` routes the printed path to the API, which 302s (`no-store`) to the session page or fallback; `OfyChinoQrRedirect` covers dev via `/api/public/printed-qr/go?path=`.
+- **MCP / ATLAS**: `list_printed_qrs` (read) and `attach_printed_qr` (`qr_id` + `session_id`, or `detach: true`; dry-run then CONFIRM, blocked for affiliates and the read-only token). Same cores as the CRM (`loadPrintedQrsCore`, `attachPrintedQrCore`).
+- **Homepage (tent)**: a redirect would hit every visitor, so `HomeEventSpotlight` (on `Index`) opens a dialog for the attached event (gradient header, "Upcoming event" badge, date/location, **Register now** + **Continue to site**). Dismissal is remembered per tab session (`sessionStorage`). Shared formatter: `@/lib/eventSessionWhen`.
+
 ## Conversations: Facebook + Instagram DMs (Nov 10, 2026)
 
 - **Social tab** (`hubChannel = "social"`): while not live it keeps the existing "coming soon" panel (`ConversationSocialHub`). Once live (`social_dm_mode === "live"`: flag + app secret + Page token + verify token), it reuses the **same contact list, view chips and timeline** as SMS, fetched with `hub=social`. The SMS tab never lists social-only senders (they have no phone to text).
