@@ -4719,5 +4719,80 @@
     "expires": "vence {{date}}",
     "disconnect": "Desconectar",
     "security": "La extensión solo puede enviar reportes y buscar el cliente de un reporte. No puede abrir expedientes ni cambiar nada más, y puedes desconectarla aquí cuando quieras. El acceso vence a los 90 días."
+  },
+  "booking": {
+    "admin": {
+      "title": "Calendarios de citas",
+      "description": "Horario semanal para llamadas 1 a 1. Conecta un calendario a una página de evento (ajustes del evento → Calendario de citas) y los visitantes escogen ahí una hora libre.",
+      "new": "Nuevo calendario",
+      "newTitle": "Nuevo calendario de citas",
+      "editTitle": "Editar calendario de citas",
+      "edit": "Editar",
+      "save": "Guardar calendario",
+      "loading": "Cargando calendarios…",
+      "empty": "Todavía no hay calendarios. Crea uno y conéctalo a una página de evento.",
+      "summary": "Llamadas de {{minutes}} min · {{count}} próximas",
+      "off": "Apagado",
+      "noHours": "Sin horario semanal",
+      "noHost": "Sin responsable",
+      "notOnPages": "Aún no está en ninguna página",
+      "upcoming": "Próximas llamadas",
+      "noAppointments": "No hay llamadas próximas.",
+      "addHours": "Agregar horario",
+      "removeHours": "Quitar este horario",
+      "from": "Desde",
+      "to": "Hasta",
+      "hoursHint": "Hora del Pacífico. Agrega varias filas el mismo día para dejar un descanso.",
+      "timeFormat": "Usa HH:MM",
+      "endAfterStart": "El fin debe ser después del inicio",
+      "needHours": "Agrega al menos un bloque de horario",
+      "locationPlaceholder": "Llamada telefónica o un link de Zoom",
+      "standalone": "Mostrar esta página sola",
+      "standaloneHint": "Encendido: la página oculta las pestañas de los otros eventos, incluso en el link general /e.",
+      "pageCalendar": "Calendario de citas",
+      "noCalendar": "Ninguno",
+      "pageCalendarHint": "Los visitantes pueden agendar una llamada en esta página en las horas libres del calendario.",
+      "fields": {
+        "name": "Nombre interno",
+        "title_en": "Título (inglés)",
+        "title_es": "Título (español)",
+        "duration_minutes": "Duración (min)",
+        "buffer_minutes": "Descanso después (min)",
+        "min_notice_hours": "Aviso mínimo (horas)",
+        "max_days_ahead": "Días a futuro",
+        "host": "Quién toma las llamadas",
+        "location_en": "Dónde (inglés)",
+        "location_es": "Dónde (español)",
+        "hours": "Horario semanal",
+        "is_active": "Calendario encendido"
+      }
+    },
+    "status": {
+      "booked": "Agendada",
+      "completed": "Completada",
+      "no_show": "No se presentó",
+      "cancelled": "Cancelada"
+    },
+    "public": {
+      "minutes": "{{count}} min",
+      "pacific": "Horarios en hora del Pacífico",
+      "pacificShort": "Pacífico",
+      "pickDay": "Escoge un día",
+      "noTimes": "No hay horarios disponibles por ahora. Vuelve a revisar pronto.",
+      "change": "Cambiar",
+      "confirm": "Agendar mi llamada",
+      "doneTitle": "¡Tu llamada quedó agendada!",
+      "doneEmail": "Te enviamos la confirmación y la invitación de calendario a tu correo.",
+      "doneNoEmail": "Quedó agendada. Te contactaremos a la hora que escogiste.",
+      "invalidEmail": "Escribe un correo válido",
+      "invalidPhone": "Escribe un teléfono de 10 dígitos",
+      "fields": {
+        "first_name": "Nombre",
+        "last_name": "Apellido",
+        "email": "Correo",
+        "phone": "Teléfono",
+        "notes": "¿Algo que debamos saber? (opcional)"
+      }
+    }
   }
 }

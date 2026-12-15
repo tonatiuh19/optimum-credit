@@ -218,6 +218,10 @@ export type CreateEventCompanyPayload = {
   welcome_body_es: string;
   offer_free_report?: boolean;
   offer_comic?: boolean;
+  /** Public page hides the other events' tabs. */
+  standalone?: boolean;
+  /** Booking calendar shown on the page (null = none). */
+  booking_calendar_id?: number | null;
   class_link_url?: string | null;
   class_schedule_note_en?: string | null;
   class_schedule_note_es?: string | null;

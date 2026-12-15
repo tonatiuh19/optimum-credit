@@ -22,6 +22,7 @@ import { EventImportDialog } from "@/components/admin/events/EventImportDialog";
 import { EventDoorQrDialog } from "@/components/admin/events/EventDoorQrDialog";
 import { EventRegistrationRow } from "@/components/admin/events/EventRegistrationRow";
 import { PrintedQrPanel } from "@/components/admin/events/PrintedQrPanel";
+import { BookingCalendarsPanel } from "@/components/admin/events/BookingCalendarsPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -167,6 +168,7 @@ export default function AdminEventMarketing() {
 
   const company = detail?.company ?? null;
   const langEs = i18n.language?.startsWith("es");
+  const bookingCalendars = useAppSelector((s) => s.booking.calendars);
 
   const companyForm = useFormik({
     enableReinitialize: true,
@@ -183,6 +185,8 @@ export default function AdminEventMarketing() {
       welcome_body_es: company?.welcome_body_es ?? "",
       offer_free_report: company?.offer_free_report ?? true,
       offer_comic: company?.offer_comic ?? false,
+      standalone: company?.standalone ?? false,
+      booking_calendar_id: company?.booking_calendar_id ?? null,
       class_link_url: company?.class_link_url ?? "",
       class_schedule_note_en: company?.class_schedule_note_en ?? "",
       class_schedule_note_es: company?.class_schedule_note_es ?? "",
@@ -495,6 +499,8 @@ export default function AdminEventMarketing() {
 
       <PrintedQrPanel />
 
+      <BookingCalendarsPanel />
+
       {(companiesError || detailError || saveError) && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           {saveError || detailError || companiesError}
@@ -669,6 +675,55 @@ export default function AdminEventMarketing() {
                           companyForm.setFieldValue("offer_comic", v)
                         }
                       />
+                      <SwitchRow
+                        label={t("booking.admin.standalone")}
+                        checked={companyForm.values.standalone}
+                        onChange={(v) =>
+                          companyForm.setFieldValue("standalone", v)
+                        }
+                      />
+                    </div>
+                    <p className="-mt-2 text-xs text-muted-foreground">
+                      {t("booking.admin.standaloneHint")}
+                    </p>
+                    <div className="space-y-1.5 max-w-sm">
+                      <Label>{t("booking.admin.pageCalendar")}</Label>
+                      <Select
+                        value={
+                          companyForm.values.booking_calendar_id
+                            ? String(companyForm.values.booking_calendar_id)
+                            : "none"
+                        }
+                        onValueChange={(v) =>
+                          companyForm.setFieldValue(
+                            "booking_calendar_id",
+                            v === "none" ? null : Number(v),
+                          )
+                        }
+                      >
+                        <SelectTrigger data-testid="event-page-calendar-select">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">
+                            {t("booking.admin.noCalendar")}
+                          </SelectItem>
+                          {bookingCalendars
+                            .filter(
+                              (c) =>
+                                c.is_active ||
+                                c.id === companyForm.values.booking_calendar_id,
+                            )
+                            .map((c) => (
+                              <SelectItem key={c.id} value={String(c.id)}>
+                                {c.name}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        {t("booking.admin.pageCalendarHint")}
+                      </p>
                     </div>
                     <TextAreaField
                       label={t("eventMarketing.admin.fields.headingEn")}

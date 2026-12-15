@@ -2895,6 +2895,10 @@ export interface EventCompany {
   label_slug: string;
   is_active: boolean;
   sort_order: number;
+  /** Public page hides the other events' tabs. */
+  standalone: boolean;
+  /** Booking calendar shown on the event page (null = none). */
+  booking_calendar_id: number | null;
   welcome_heading_en: string;
   welcome_heading_es: string;
   welcome_body_en: string;
@@ -3009,6 +3013,8 @@ export interface PublicEventLandingResponse {
   next_session_id: number | null;
   selected_session_id: number | null;
   mfsn_url: string;
+  /** Attached booking calendar (null when the page has none). */
+  booking_calendar: PublicBookingCalendar | null;
 }
 
 export interface PublicEventRegisterRequest {
@@ -3434,3 +3440,110 @@ export const REPORT_EXTENSION_MESSAGE = {
   /** Extension → page: token saved. */
   connected: "OFG_REPORT_EXTENSION_CONNECTED",
 } as const;
+
+// ── Booking calendars (1:1 call scheduling on event pages) ──────────────────
+/** Weekly availability window, LA wall clock. weekday 0 = Sunday … 6 = Saturday. */
+export interface BookingCalendarHour {
+  weekday: number;
+  start_time: string; // "HH:MM"
+  end_time: string; // "HH:MM"
+}
+
+export interface BookingCalendar {
+  id: number;
+  name: string;
+  title_en: string;
+  title_es: string;
+  duration_minutes: number;
+  buffer_minutes: number;
+  min_notice_hours: number;
+  max_days_ahead: number;
+  host_admin_id: number | null;
+  host_name: string | null;
+  location_en: string | null;
+  location_es: string | null;
+  is_active: boolean;
+  upcoming_count: number;
+  hours: BookingCalendarHour[];
+  event_pages: Array<{ id: number; slug: string; name: string; public_url: string }>;
+}
+
+export interface BookingCalendarsResponse {
+  calendars: BookingCalendar[];
+  hosts: Array<{ id: number; name: string }>;
+}
+
+export interface BookingCalendarSaveRequest {
+  name?: string;
+  title_en?: string;
+  title_es?: string;
+  duration_minutes?: number;
+  buffer_minutes?: number;
+  min_notice_hours?: number;
+  max_days_ahead?: number;
+  host_admin_id?: number | null;
+  location_en?: string | null;
+  location_es?: string | null;
+  is_active?: boolean;
+  hours?: BookingCalendarHour[];
+}
+
+export type BookingAppointmentStatus = "booked" | "cancelled" | "completed" | "no_show";
+
+export interface BookingAppointment {
+  id: number;
+  calendar_id: number;
+  calendar_name: string;
+  company_id: number | null;
+  company_name: string | null;
+  client_id: number | null;
+  starts_at: string;
+  ends_at: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  preferred_language: "en" | "es";
+  notes: string | null;
+  status: BookingAppointmentStatus;
+  created_at: string;
+}
+
+export interface BookingAppointmentsResponse {
+  appointments: BookingAppointment[];
+}
+
+export interface PublicBookingCalendar {
+  id: number;
+  title_en: string;
+  title_es: string;
+  duration_minutes: number;
+  location_en: string | null;
+  location_es: string | null;
+}
+
+export interface PublicBookingSlotsResponse {
+  calendar: PublicBookingCalendar;
+  /** Free slots per LA date; each slot is "YYYY-MM-DD HH:MM:SS" (LA wall clock). */
+  days: Array<{ date: string; slots: string[] }>;
+}
+
+export interface PublicBookingRequest {
+  company_slug?: string;
+  starts_at: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  preferred_language: "en" | "es";
+  notes?: string;
+}
+
+export interface PublicBookingResponse {
+  ok: true;
+  appointment_id: number;
+  starts_at: string;
+  ends_at: string;
+  email_sent: boolean;
+  sms_sent: boolean;
+}

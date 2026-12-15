@@ -71,6 +71,14 @@ import type {
   EventPrintedQr,
   EventPrintedQrSessionOption,
   EventPrintedQrsResponse,
+  BookingCalendar,
+  BookingCalendarsResponse,
+  BookingAppointment,
+  BookingAppointmentStatus,
+  BookingAppointmentsResponse,
+  PublicBookingCalendar,
+  PublicBookingSlotsResponse,
+  PublicBookingResponse,
   EventSessionStatus,
   AdminNotifyChannel,
   AdminNotificationPrefs,
@@ -3293,6 +3301,12 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "import_event_signin_sheet",
   "event_check_in",
   "attach_printed_qr",
+  "create_event",
+  "update_event",
+  "set_event_standalone",
+  "create_booking_calendar",
+  "update_booking_calendar",
+  "attach_calendar_to_event",
   "approve_round_report",
   "rebuild_round_report",
   "update_holiday_greeting",
@@ -5634,6 +5648,181 @@ export const ADMIN_AI_TOOLS: Array<{
         confirm_phrase: { type: "string" },
       },
       required: ["qr_id"],
+    },
+  },
+  {
+    name: "create_event",
+    description:
+      "Create a new event page (ofgllc.com/e/<slug>): name, optional Spanish name, slug, welcome heading/body (EN/ES), standalone (hide the other events' tabs), booking_calendar_id. Optionally also its first date: starts_at (YYYY-MM-DD HH:MM, Pacific) with ends_at / location / capacity. Default sign-up form, emails and SMS are filled in automatically. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        name_es: { type: "string" },
+        slug: { type: "string", description: "Link part after /e/ (e.g. social). Lowercase letters, numbers, dashes. Default: from name." },
+        welcome_heading_en: { type: "string" },
+        welcome_heading_es: { type: "string" },
+        welcome_body_en: { type: "string" },
+        welcome_body_es: { type: "string" },
+        is_active: { type: "boolean", description: "Default true" },
+        standalone: { type: "boolean", description: "true = the page shows alone, without the other events' tabs" },
+        booking_calendar_id: { type: "integer", description: "From list_booking_calendars" },
+        starts_at: { type: "string", description: "Optional first date, Pacific time: YYYY-MM-DD HH:MM" },
+        ends_at: { type: "string", description: "Optional, Pacific time: YYYY-MM-DD HH:MM" },
+        location: { type: "string", description: "Optional location for the first date" },
+        capacity: { type: "integer", description: "Optional seats for the first date" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "update_event",
+    description:
+      "Edit an event page (company_id from list_events): name, name_es, slug (changes the link!), welcome heading/body EN/ES, is_active (turn the page on/off), standalone, booking_calendar_id (0 = remove). Only the fields you pass change. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        company_id: { type: "integer" },
+        name: { type: "string" },
+        name_es: { type: "string" },
+        slug: { type: "string" },
+        welcome_heading_en: { type: "string" },
+        welcome_heading_es: { type: "string" },
+        welcome_body_en: { type: "string" },
+        welcome_body_es: { type: "string" },
+        is_active: { type: "boolean" },
+        standalone: { type: "boolean" },
+        booking_calendar_id: { type: "integer" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["company_id"],
+    },
+  },
+  {
+    name: "set_event_standalone",
+    description:
+      "Make an event page show alone (standalone=true: no tabs for the other events) or show the tabs again (false). company_id from list_events. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        company_id: { type: "integer" },
+        standalone: { type: "boolean" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["company_id", "standalone"],
+    },
+  },
+  {
+    name: "list_booking_calendars",
+    description:
+      "Booking calendars for 1:1 calls (Admin → Event Marketing → Booking calendars): weekly hours (Pacific), call length, gap between calls, minimum notice, how many days ahead, who takes the calls, which event pages show it, upcoming booked calls, plus the team members who can host (host_admin_id). Read-only.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "create_booking_calendar",
+    description:
+      "Create a booking calendar. hours = weekly availability in Pacific time, e.g. [{weekday:1,start_time:\"10:00\",end_time:\"14:00\"}] (0=Sunday … 6=Saturday, 24h HH:MM; several windows per day allowed). duration_minutes (default 30), buffer_minutes = gap after each call (default 0), min_notice_hours (default 2), max_days_ahead (default 30), host_admin_id (gets an email per booking; see list_booking_calendars hosts), location_en/es (e.g. \"Phone call\" or a Zoom link). Attach it to a page with attach_calendar_to_event. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Internal name" },
+        title_en: { type: "string", description: "Shown to clients (default: name)" },
+        title_es: { type: "string" },
+        duration_minutes: { type: "integer" },
+        buffer_minutes: { type: "integer" },
+        min_notice_hours: { type: "integer" },
+        max_days_ahead: { type: "integer" },
+        host_admin_id: { type: "integer" },
+        location_en: { type: "string" },
+        location_es: { type: "string" },
+        hours: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              weekday: { type: "integer" },
+              start_time: { type: "string" },
+              end_time: { type: "string" },
+            },
+            required: ["weekday", "start_time", "end_time"],
+          },
+        },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["name", "hours"],
+    },
+  },
+  {
+    name: "update_booking_calendar",
+    description:
+      "Edit a booking calendar (calendar_id from list_booking_calendars). Only the fields you pass change; hours, when given, REPLACES the whole weekly schedule. is_active=false hides it from every page. Already-booked calls are kept. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        calendar_id: { type: "integer" },
+        name: { type: "string" },
+        title_en: { type: "string" },
+        title_es: { type: "string" },
+        duration_minutes: { type: "integer" },
+        buffer_minutes: { type: "integer" },
+        min_notice_hours: { type: "integer" },
+        max_days_ahead: { type: "integer" },
+        host_admin_id: { type: "integer", description: "0 = nobody" },
+        location_en: { type: "string" },
+        location_es: { type: "string" },
+        is_active: { type: "boolean" },
+        hours: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              weekday: { type: "integer" },
+              start_time: { type: "string" },
+              end_time: { type: "string" },
+            },
+            required: ["weekday", "start_time", "end_time"],
+          },
+        },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["calendar_id"],
+    },
+  },
+  {
+    name: "attach_calendar_to_event",
+    description:
+      "Show a booking calendar on an event page (company_id from list_events, calendar_id from list_booking_calendars), or remove it (detach=true). Visitors then pick a free time on the page and get a confirmation email + SMS with a calendar invite. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        company_id: { type: "integer" },
+        calendar_id: { type: "integer" },
+        detach: { type: "boolean" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["company_id"],
+    },
+  },
+  {
+    name: "list_appointments",
+    description:
+      "Calls booked through booking calendars: who (name, phone, email, language, notes), when (Pacific), which calendar and which event page, status (booked / cancelled / completed / no_show). Filter by calendar_id, company_id, status; upcoming_only=true for calls from now on (default true). Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        calendar_id: { type: "integer" },
+        company_id: { type: "integer" },
+        status: { type: "string", enum: ["booked", "cancelled", "completed", "no_show"] },
+        upcoming_only: { type: "boolean" },
+        limit: { type: "integer" },
+      },
     },
   },
   {
@@ -19636,6 +19825,208 @@ async function executeAdminAiTool(
         };
       }
       return coreResult(await attachPrintedQrCore(qrId, sessionArg, ctx.adminId));
+    }
+
+    if (name === "list_booking_calendars") {
+      const out = await loadBookingCalendarsCore();
+      if (out.status !== 200) return coreResult(out);
+      const body = out.body as BookingCalendarsResponse;
+      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+      return {
+        ok: true,
+        data: {
+          calendars: body.calendars.map((c) => ({
+            calendar_id: c.id,
+            name: c.name,
+            title_en: c.title_en,
+            title_es: c.title_es,
+            active: c.is_active,
+            call_minutes: c.duration_minutes,
+            gap_minutes: c.buffer_minutes,
+            min_notice_hours: c.min_notice_hours,
+            days_ahead: c.max_days_ahead,
+            host: c.host_name,
+            location: c.location_en,
+            weekly_hours_pacific: c.hours.map((h) => `${dayNames[h.weekday]} ${h.start_time}-${h.end_time}`),
+            hours: c.hours,
+            shown_on_pages: c.event_pages.map((p) => ({ company_id: p.id, name: p.name, url: `https://www.ofgllc.com${p.public_url}` })),
+            upcoming_booked_calls: c.upcoming_count,
+          })),
+          hosts: body.hosts.map((h) => ({ host_admin_id: h.id, name: h.name })),
+          href: "/admin/event-marketing",
+        },
+      };
+    }
+
+    if (name === "list_appointments") {
+      const out = await loadBookingAppointmentsCore({
+        calendar_id: Number(args.calendar_id) || undefined,
+        company_id: Number(args.company_id) || undefined,
+        status: args.status ? String(args.status) : undefined,
+        upcoming_only: args.upcoming_only !== false && args.upcoming_only !== "false",
+        limit: Number(args.limit) || 100,
+      });
+      if (out.status !== 200) return coreResult(out);
+      const body = out.body as BookingAppointmentsResponse;
+      return {
+        ok: true,
+        data: {
+          count: body.appointments.length,
+          appointments: body.appointments.map((a) => ({
+            appointment_id: a.id,
+            when_pacific: a.starts_at.replace("T", " ").slice(0, 16),
+            name: `${a.first_name} ${a.last_name}`,
+            phone: a.phone,
+            email: a.email,
+            language: a.preferred_language,
+            notes: a.notes,
+            status: a.status,
+            calendar: a.calendar_name,
+            event_page: a.company_name,
+            client_id: a.client_id,
+          })),
+          href: "/admin/event-marketing",
+        },
+      };
+    }
+
+    if (name === "create_booking_calendar" || name === "update_booking_calendar") {
+      const isCreate = name === "create_booking_calendar";
+      const calId = isCreate ? null : Number(args.calendar_id) || 0;
+      if (!isCreate && !calId) return { ok: false, error: "invalid_args", message: "calendar_id is required (see list_booking_calendars)" };
+      const { confirm: _c, confirm_phrase: _p, calendar_id: _id, ...fields } = args as Record<string, any>;
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) {
+        const v = await validateBookingCalendarInput(fields, isCreate);
+        if ("error" in v) return { ok: false, error: "invalid_args", message: v.error };
+        let current: BookingCalendar | null = null;
+        if (calId) {
+          const cur = await loadBookingCalendarsCore(calId);
+          if (cur.status !== 200) return coreResult(cur);
+          current = cur.body.calendar as BookingCalendar;
+        }
+        return {
+          ok: true,
+          dry_run: true,
+          preview: {
+            action: isCreate ? "create booking calendar" : `update booking calendar #${calId} (${current?.name})`,
+            changes: v.fields,
+            weekly_hours_pacific: v.hours ?? (current ? "(unchanged)" : []),
+            note: isCreate
+              ? "Not shown anywhere until you attach it to an event page (attach_calendar_to_event)."
+              : "Already-booked calls are kept; new hours apply to the next visitors.",
+          },
+          message: (confirmed as { message?: string }).message,
+        };
+      }
+      const out = await saveBookingCalendarCore(calId, fields, ctx.adminId);
+      return coreResult(out);
+    }
+
+    if (name === "create_event" || name === "update_event" || name === "set_event_standalone" || name === "attach_calendar_to_event") {
+      const isCreate = name === "create_event";
+      const companyId = isCreate ? 0 : Number(args.company_id) || 0;
+      if (!isCreate && !companyId) return { ok: false, error: "invalid_args", message: "company_id is required (see list_events)" };
+      const { confirm: _c, confirm_phrase: _p, company_id: _id, starts_at: rawStart, ends_at: rawEnd, location, capacity, detach, calendar_id, ...rest } =
+        args as Record<string, any>;
+      let fields: Record<string, any> = rest;
+      if (name === "set_event_standalone") {
+        if (typeof args.standalone !== "boolean") return { ok: false, error: "invalid_args", message: "standalone must be true or false" };
+        fields = { standalone: args.standalone };
+      }
+      if (name === "attach_calendar_to_event") {
+        const off = detach === true || detach === "true";
+        if (!off && !Number(calendar_id)) return { ok: false, error: "invalid_args", message: "Give calendar_id (see list_booking_calendars) or detach=true" };
+        fields = { booking_calendar_id: off ? null : Number(calendar_id) };
+      }
+      if (fields.booking_calendar_id !== undefined && Number(fields.booking_calendar_id) === 0) fields.booking_calendar_id = null;
+      const startsAt = rawStart ? String(rawStart).trim().replace("T", " ") : "";
+      if (startsAt && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(startsAt)) {
+        return { ok: false, error: "invalid_args", message: "starts_at must be YYYY-MM-DD HH:MM (Pacific time)" };
+      }
+      if (!isCreate && (rawStart || rawEnd)) {
+        return { ok: false, error: "invalid_args", message: "Dates are added in Admin → Event Marketing (sessions); update_event edits the page only" };
+      }
+      if (!isCreate && Object.keys(fields).length === 0) return { ok: false, error: "invalid_args", message: "Nothing to change" };
+
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) {
+        let current: RowDataPacket | null = null;
+        if (companyId) {
+          const [[row]] = await pool.query<RowDataPacket[]>(`SELECT * FROM event_companies WHERE id = ? LIMIT 1`, [companyId]);
+          if (!row) return { ok: false, error: "not_found", message: "Event not found" };
+          current = row;
+        }
+        if (isCreate && !String(fields.name || "").trim()) return { ok: false, error: "invalid_args", message: "name is required" };
+        const slug = String(fields.slug || (isCreate ? slugifyEventCode(String(fields.name || "")) : current?.slug) || "").toLowerCase();
+        if (fields.slug !== undefined || isCreate) {
+          const [[dup]] = await pool.query<RowDataPacket[]>(`SELECT id FROM event_companies WHERE slug = ? AND id <> ? LIMIT 1`, [slug, companyId]);
+          if (dup) return { ok: false, error: "invalid_args", message: `The link /e/${slug} is already used by another event` };
+        }
+        let calendarName: string | null | undefined;
+        if (fields.booking_calendar_id != null) {
+          const [[cal]] = await pool.query<RowDataPacket[]>(`SELECT name, is_active FROM booking_calendars WHERE id = ? LIMIT 1`, [Number(fields.booking_calendar_id)]);
+          if (!cal) return { ok: false, error: "not_found", message: "Booking calendar not found (see list_booking_calendars)" };
+          if (!Number(cal.is_active)) return { ok: false, error: "invalid_args", message: "That booking calendar is turned off" };
+          calendarName = String(cal.name);
+        } else if (fields.booking_calendar_id === null) calendarName = null;
+        return {
+          ok: true,
+          dry_run: true,
+          preview: {
+            action: isCreate ? "create event page" : `${name.replace(/_/g, " ")} — ${current?.name}`,
+            page: `https://www.ofgllc.com/e/${slug}`,
+            changes: fields,
+            booking_calendar: calendarName === undefined ? "(unchanged)" : calendarName ?? "none",
+            first_date: isCreate && startsAt ? { starts_at: startsAt, ends_at: rawEnd || null, location: location || null, capacity: capacity ?? null } : undefined,
+            warning:
+              !isCreate && fields.slug !== undefined && fields.slug !== current?.slug
+                ? "Changing the slug changes the link: old links and printed QRs to the old link stop working."
+                : undefined,
+          },
+          message: (confirmed as { message?: string }).message,
+        };
+      }
+
+      if (isCreate) {
+        const created = await createEventCompanyCore(fields, ctx.adminId);
+        if (created.status !== 201 || !startsAt) return coreResult(created);
+        const newCompany = created.body.company as { id: number; slug: string };
+        try {
+          const [serIns] = await pool.query<ResultSetHeader>(
+            `INSERT INTO event_series (company_id, slug, name_en, name_es, kind, is_active, sort_order) VALUES (?, 'general', 'General', 'General', 'in_person', 1, 0)`,
+            [newCompany.id],
+          );
+          const title = String(fields.name).slice(0, 255);
+          const titleEs = String(fields.name_es || fields.name).slice(0, 255);
+          let code = slugifyEventCode(`${newCompany.slug}-${startsAt.slice(0, 10)}`);
+          const [[taken]] = await pool.query<RowDataPacket[]>(`SELECT id FROM event_sessions WHERE short_code = ? LIMIT 1`, [code]);
+          if (taken) code = `${code.slice(0, 26)}-${crypto.randomBytes(2).toString("hex")}`;
+          await pool.query(
+            `INSERT INTO event_sessions (company_id, series_id, short_code, title_en, title_es, starts_at, ends_at, location_en, location_es, capacity, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
+            [
+              newCompany.id,
+              serIns.insertId,
+              code,
+              title,
+              titleEs,
+              startsAt.length === 16 ? `${startsAt}:00` : startsAt.slice(0, 19),
+              rawEnd ? String(rawEnd).trim().replace("T", " ").slice(0, 19) : null,
+              location ? String(location).slice(0, 500) : null,
+              location ? String(location).slice(0, 500) : null,
+              Number(capacity) > 0 ? Number(capacity) : null,
+            ],
+          );
+        } catch (e: any) {
+          console.error("[admin-ai:create_event] first date", e?.message ?? e);
+          return { ok: true, data: { ...created.body, warning: "The page was created but its first date could not be added; add it in Admin → Event Marketing." } };
+        }
+        const detail = await loadEventCompanyDetail(newCompany.id);
+        return { ok: true, data: detail };
+      }
+      if (name === "update_event") return coreResult(await updateEventCompanyCore(companyId, fields, ctx.adminId));
+      return coreResult(await setEventPageBookingCore(companyId, fields, ctx.adminId));
     }
 
     if (name === "event_check_in") {
@@ -39702,6 +40093,649 @@ async function attachPrintedQrCore(
   }
 }
 
+// ============================================================================
+// BOOKING CALENDARS — 1:1 call scheduling shown on event pages (Dec 15, 2026)
+// Times are America/Los_Angeles wall clock, handled as "wall-as-UTC" ms like
+// event_sessions. The same cores back the admin routes and the ATLAS tools.
+// ============================================================================
+
+const BOOKING_APPOINTMENT_STATUSES = new Set(["booked", "cancelled", "completed", "no_show"]);
+const BOOKING_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export type BookingHourWindow = { weekday: number; start_time: string; end_time: string };
+export type BookingSlotRules = {
+  duration_minutes: number;
+  buffer_minutes: number;
+  min_notice_hours: number;
+  max_days_ahead: number;
+};
+
+function bookingWallString(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+}
+
+function bookingMinutes(t: string): number {
+  const m = String(t || "").match(/^(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+}
+
+/**
+ * Free slots per LA day. `nowWallMs` = LA wall clock as UTC ms; `busy` = booked
+ * appointments (wall-as-UTC ms). A slot is free when [start, end + buffer) does
+ * not overlap any [busyStart, busyEnd + buffer).
+ */
+export function computeBookingSlots(
+  hours: BookingHourWindow[],
+  rules: BookingSlotRules,
+  busy: Array<{ start: number; end: number }>,
+  nowWallMs: number,
+): Array<{ date: string; slots: string[] }> {
+  const dur = Math.max(5, Number(rules.duration_minutes) || 30) * 60_000;
+  const buf = Math.max(0, Number(rules.buffer_minutes) || 0) * 60_000;
+  const earliest = nowWallMs + Math.max(0, Number(rules.min_notice_hours) || 0) * 3_600_000;
+  const days = Math.min(120, Math.max(1, Number(rules.max_days_ahead) || 30));
+  const today = new Date(nowWallMs);
+  const day0 = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const out: Array<{ date: string; slots: string[] }> = [];
+  for (let d = 0; d <= days; d++) {
+    const dayMs = day0 + d * 86_400_000;
+    const weekday = new Date(dayMs).getUTCDay();
+    const slots: number[] = [];
+    for (const h of hours) {
+      if (Number(h.weekday) !== weekday) continue;
+      const startMin = bookingMinutes(h.start_time);
+      const endMin = bookingMinutes(h.end_time);
+      if (!(endMin > startMin)) continue;
+      const winEnd = dayMs + endMin * 60_000;
+      for (let t = dayMs + startMin * 60_000; t + dur <= winEnd; t += dur + buf) {
+        if (t < earliest) continue;
+        const clash = busy.some((b) => t < b.end + buf && b.start < t + dur + buf);
+        if (!clash) slots.push(t);
+      }
+    }
+    if (slots.length) {
+      const uniq = Array.from(new Set(slots)).sort((a, b) => a - b);
+      out.push({ date: bookingWallString(dayMs).slice(0, 10), slots: uniq.map(bookingWallString) });
+    }
+  }
+  return out;
+}
+
+/** Validate hours input ([{weekday, start_time "HH:MM", end_time}]). */
+export function parseBookingHours(raw: unknown): { hours: BookingHourWindow[] } | { error: string } {
+  if (!Array.isArray(raw)) return { error: "hours must be a list of {weekday, start_time, end_time}" };
+  const hours: BookingHourWindow[] = [];
+  for (const h of raw.slice(0, 50)) {
+    const weekday = Number((h as any)?.weekday);
+    const start = String((h as any)?.start_time || "").trim().slice(0, 5);
+    const end = String((h as any)?.end_time || "").trim().slice(0, 5);
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+      return { error: "weekday must be 0 (Sunday) to 6 (Saturday)" };
+    }
+    if (!BOOKING_TIME_RE.test(start) || !BOOKING_TIME_RE.test(end)) {
+      return { error: "start_time and end_time must be HH:MM (24h)" };
+    }
+    if (bookingMinutes(end) <= bookingMinutes(start)) {
+      return { error: `end_time must be after start_time (${start}–${end})` };
+    }
+    hours.push({ weekday, start_time: start, end_time: end });
+  }
+  return { hours };
+}
+
+type BookingCalendarFields = {
+  name?: string;
+  title_en?: string;
+  title_es?: string;
+  duration_minutes?: number;
+  buffer_minutes?: number;
+  min_notice_hours?: number;
+  max_days_ahead?: number;
+  host_admin_id?: number | null;
+  location_en?: string | null;
+  location_es?: string | null;
+  is_active?: number;
+};
+
+/** Shared validation for create/update (admin UI + ATLAS). */
+async function validateBookingCalendarInput(
+  b: Record<string, any>,
+  isCreate: boolean,
+): Promise<{ fields: BookingCalendarFields; hours: BookingHourWindow[] | null } | { error: string }> {
+  const f: BookingCalendarFields = {};
+  const str = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+  const intIn = (v: unknown, min: number, max: number, label: string): number | { error: string } => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) return { error: `${label} must be a whole number from ${min} to ${max}` };
+    return n;
+  };
+  if (b.name !== undefined || isCreate) {
+    f.name = str(b.name, 200);
+    if (!f.name) return { error: "name is required" };
+  }
+  if (b.title_en !== undefined || isCreate) {
+    f.title_en = str(b.title_en || f.name, 255);
+    if (!f.title_en) return { error: "title_en is required" };
+  }
+  if (b.title_es !== undefined || isCreate) f.title_es = str(b.title_es || f.title_en || b.title_en, 255);
+  const nums: Array<[keyof BookingCalendarFields, number, number, number]> = [
+    ["duration_minutes", 5, 480, 30],
+    ["buffer_minutes", 0, 240, 0],
+    ["min_notice_hours", 0, 720, 2],
+    ["max_days_ahead", 1, 120, 30],
+  ];
+  for (const [k, min, max, dflt] of nums) {
+    if (b[k] !== undefined && b[k] !== null && b[k] !== "") {
+      const n = intIn(b[k], min, max, String(k));
+      if (typeof n !== "number") return n;
+      (f as any)[k] = n;
+    } else if (isCreate) (f as any)[k] = dflt;
+  }
+  if (b.host_admin_id !== undefined) {
+    if (b.host_admin_id === null || b.host_admin_id === "" || Number(b.host_admin_id) === 0) f.host_admin_id = null;
+    else {
+      const [[a]] = await pool.query<RowDataPacket[]>(
+        `SELECT id FROM admins WHERE id = ? AND status = 'active' AND role <> 'affiliate' AND role <> 'underwriter' LIMIT 1`,
+        [Number(b.host_admin_id)],
+      );
+      if (!a) return { error: "host_admin_id is not an active team admin" };
+      f.host_admin_id = Number(a.id);
+    }
+  }
+  if (b.location_en !== undefined) f.location_en = str(b.location_en, 500) || null;
+  if (b.location_es !== undefined) f.location_es = str(b.location_es, 500) || null;
+  if (b.is_active !== undefined) f.is_active = bool01(b.is_active, true);
+  let hours: BookingHourWindow[] | null = null;
+  if (b.hours !== undefined) {
+    const parsed = parseBookingHours(b.hours);
+    if ("error" in parsed) return parsed;
+    hours = parsed.hours;
+  }
+  return { fields: f, hours };
+}
+
+function mapBookingCalendarRow(
+  r: RowDataPacket,
+  hours: RowDataPacket[],
+  pages: RowDataPacket[],
+): BookingCalendar {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    title_en: String(r.title_en),
+    title_es: String(r.title_es),
+    duration_minutes: Number(r.duration_minutes),
+    buffer_minutes: Number(r.buffer_minutes),
+    min_notice_hours: Number(r.min_notice_hours),
+    max_days_ahead: Number(r.max_days_ahead),
+    host_admin_id: r.host_admin_id != null ? Number(r.host_admin_id) : null,
+    host_name: r.host_first_name ? `${r.host_first_name} ${r.host_last_name || ""}`.trim() : null,
+    location_en: r.location_en != null ? String(r.location_en) : null,
+    location_es: r.location_es != null ? String(r.location_es) : null,
+    is_active: Boolean(r.is_active),
+    upcoming_count: Number(r.upcoming_count || 0),
+    hours: hours
+      .filter((h) => Number(h.calendar_id) === Number(r.id))
+      .map((h) => ({
+        weekday: Number(h.weekday),
+        start_time: String(h.start_time).slice(0, 5),
+        end_time: String(h.end_time).slice(0, 5),
+      })),
+    event_pages: pages
+      .filter((p) => Number(p.booking_calendar_id) === Number(r.id))
+      .map((p) => ({ id: Number(p.id), slug: String(p.slug), name: String(p.name), public_url: eventCompanyPublicPath(String(p.slug)) })),
+  };
+}
+
+const BOOKING_CALENDAR_SELECT = `SELECT bc.*, a.first_name AS host_first_name, a.last_name AS host_last_name,
+  (SELECT COUNT(*) FROM booking_appointments ba WHERE ba.calendar_id = bc.id AND ba.status = 'booked' AND ba.starts_at >= ?) AS upcoming_count
+  FROM booking_calendars bc LEFT JOIN admins a ON a.id = bc.host_admin_id`;
+
+async function loadBookingCalendarsCore(onlyId?: number): Promise<{ status: number; body: any }> {
+  try {
+    const nowWall = bookingWallString(laWallClockAsUtcDate().getTime());
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `${BOOKING_CALENDAR_SELECT}${onlyId ? " WHERE bc.id = ?" : ""} ORDER BY bc.is_active DESC, bc.name ASC, bc.id ASC`,
+      onlyId ? [nowWall, onlyId] : [nowWall],
+    );
+    if (onlyId && !rows[0]) return { status: 404, body: { error: "Booking calendar not found" } };
+    const [hours] = await pool.query<RowDataPacket[]>(
+      `SELECT calendar_id, weekday, start_time, end_time FROM booking_calendar_hours ORDER BY weekday ASC, start_time ASC`,
+    );
+    const [pages] = await pool.query<RowDataPacket[]>(
+      `SELECT id, slug, name, booking_calendar_id FROM event_companies WHERE booking_calendar_id IS NOT NULL ORDER BY sort_order ASC, id ASC`,
+    );
+    const [hosts] = await pool.query<RowDataPacket[]>(
+      `SELECT id, first_name, last_name FROM admins
+       WHERE status = 'active' AND role IN ('super_admin','admin','agent')
+       ORDER BY first_name ASC, last_name ASC`,
+    );
+    const calendars = rows.map((r) => mapBookingCalendarRow(r, hours, pages));
+    if (onlyId) return { status: 200, body: { calendar: calendars[0] } };
+    const body: BookingCalendarsResponse = {
+      calendars,
+      hosts: hosts.map((h) => ({ id: Number(h.id), name: `${h.first_name} ${h.last_name || ""}`.trim() })),
+    };
+    return { status: 200, body };
+  } catch (err: any) {
+    console.error("[admin:booking-calendars]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to load booking calendars" } };
+  }
+}
+
+/** Create (id = null) or update a booking calendar; `hours` replaces the weekly hours when given. */
+async function saveBookingCalendarCore(
+  id: number | null,
+  b: Record<string, any>,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+  const v = await validateBookingCalendarInput(b || {}, id == null);
+  if ("error" in v) return { status: 400, body: { error: v.error } };
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    let calId = id;
+    const cols = Object.keys(v.fields);
+    if (calId == null) {
+      const [ins] = await conn.query<ResultSetHeader>(
+        `INSERT INTO booking_calendars (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+        cols.map((c) => (v.fields as any)[c]),
+      );
+      calId = ins.insertId;
+    } else {
+      const [[cur]] = await conn.query<RowDataPacket[]>(`SELECT id FROM booking_calendars WHERE id = ? LIMIT 1`, [calId]);
+      if (!cur) {
+        await conn.rollback();
+        return { status: 404, body: { error: "Booking calendar not found" } };
+      }
+      if (!cols.length && !v.hours) {
+        await conn.rollback();
+        return { status: 400, body: { error: "Nothing to update" } };
+      }
+      if (cols.length) {
+        await conn.query(
+          `UPDATE booking_calendars SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`,
+          [...cols.map((c) => (v.fields as any)[c]), calId],
+        );
+      }
+    }
+    if (v.hours) {
+      await conn.query(`DELETE FROM booking_calendar_hours WHERE calendar_id = ?`, [calId]);
+      for (const h of v.hours) {
+        await conn.query(
+          `INSERT INTO booking_calendar_hours (calendar_id, weekday, start_time, end_time) VALUES (?, ?, ?, ?)`,
+          [calId, h.weekday, `${h.start_time}:00`, `${h.end_time}:00`],
+        );
+      }
+    }
+    await conn.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, ?, 'booking_calendar', ?, ?, 'success')`,
+      [adminId, id == null ? "booking_calendar.created" : "booking_calendar.updated", calId, JSON.stringify({ ...v.fields, hours: v.hours ?? undefined })],
+    );
+    await conn.commit();
+    const out = await loadBookingCalendarsCore(calId!);
+    return { status: id == null ? 201 : 200, body: out.body };
+  } catch (err: any) {
+    await conn.rollback().catch(() => undefined);
+    console.error("[admin:booking-calendars:save]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to save the booking calendar" } };
+  } finally {
+    conn.release();
+  }
+}
+
+function mapBookingAppointmentRow(r: RowDataPacket): BookingAppointment {
+  return {
+    id: Number(r.id),
+    calendar_id: Number(r.calendar_id),
+    calendar_name: String(r.calendar_name || ""),
+    company_id: r.company_id != null ? Number(r.company_id) : null,
+    company_name: r.company_name != null ? String(r.company_name) : null,
+    client_id: r.client_id != null ? Number(r.client_id) : null,
+    starts_at: eventDateTimeIso(r.starts_at),
+    ends_at: eventDateTimeIso(r.ends_at),
+    first_name: String(r.first_name),
+    last_name: String(r.last_name),
+    email: String(r.email),
+    phone: String(r.phone),
+    preferred_language: r.preferred_language === "es" ? "es" : "en",
+    notes: r.notes != null ? String(r.notes) : null,
+    status: String(r.status) as BookingAppointmentStatus,
+    created_at: r.created_at != null ? String(r.created_at) : "",
+  };
+}
+
+async function loadBookingAppointmentsCore(q: {
+  calendar_id?: number;
+  company_id?: number;
+  status?: string;
+  upcoming_only?: boolean;
+  limit?: number;
+}): Promise<{ status: number; body: any }> {
+  try {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (q.calendar_id) {
+      where.push("ba.calendar_id = ?");
+      args.push(q.calendar_id);
+    }
+    if (q.company_id) {
+      where.push("ba.company_id = ?");
+      args.push(q.company_id);
+    }
+    if (q.status) {
+      if (!BOOKING_APPOINTMENT_STATUSES.has(q.status)) return { status: 400, body: { error: "Invalid status" } };
+      where.push("ba.status = ?");
+      args.push(q.status);
+    }
+    if (q.upcoming_only) {
+      where.push("ba.starts_at >= ?");
+      args.push(bookingWallString(laWallClockAsUtcDate().getTime() - 3_600_000));
+    }
+    const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT ba.*, bc.name AS calendar_name, ec.name AS company_name
+       FROM booking_appointments ba
+       JOIN booking_calendars bc ON bc.id = ba.calendar_id
+       LEFT JOIN event_companies ec ON ec.id = ba.company_id
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY ba.starts_at ${q.upcoming_only ? "ASC" : "DESC"}, ba.id ASC
+       LIMIT ${limit}`,
+      args,
+    );
+    const body: BookingAppointmentsResponse = { appointments: rows.map(mapBookingAppointmentRow) };
+    return { status: 200, body };
+  } catch (err: any) {
+    console.error("[admin:booking-appointments]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to load appointments" } };
+  }
+}
+
+async function updateBookingAppointmentStatusCore(
+  id: number,
+  status: string,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+  if (!id) return { status: 400, body: { error: "Invalid appointment id" } };
+  if (!BOOKING_APPOINTMENT_STATUSES.has(status)) return { status: 400, body: { error: "Invalid status" } };
+  try {
+    const [res] = await pool.query<ResultSetHeader>(`UPDATE booking_appointments SET status = ? WHERE id = ?`, [status, id]);
+    if (!res.affectedRows) return { status: 404, body: { error: "Appointment not found" } };
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'booking_appointment.status', 'booking_appointment', ?, ?, 'success')`,
+      [adminId, id, JSON.stringify({ status })],
+    );
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT ba.*, bc.name AS calendar_name, ec.name AS company_name
+       FROM booking_appointments ba JOIN booking_calendars bc ON bc.id = ba.calendar_id
+       LEFT JOIN event_companies ec ON ec.id = ba.company_id WHERE ba.id = ? LIMIT 1`,
+      [id],
+    );
+    return { status: 200, body: { appointment: mapBookingAppointmentRow(rows[0]) } };
+  } catch (err: any) {
+    console.error("[admin:booking-appointments:status]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to update the appointment" } };
+  }
+}
+
+function mapPublicBookingCalendar(r: RowDataPacket): PublicBookingCalendar {
+  return {
+    id: Number(r.id),
+    title_en: String(r.title_en),
+    title_es: String(r.title_es),
+    duration_minutes: Number(r.duration_minutes),
+    location_en: r.location_en != null ? String(r.location_en) : null,
+    location_es: r.location_es != null ? String(r.location_es) : null,
+  };
+}
+
+async function loadBookingSlots(calendarId: number): Promise<
+  | { calendar: RowDataPacket; days: Array<{ date: string; slots: string[] }> }
+  | null
+> {
+  const [[cal]] = await pool.query<RowDataPacket[]>(
+    `SELECT * FROM booking_calendars WHERE id = ? AND is_active = 1 LIMIT 1`,
+    [calendarId],
+  );
+  if (!cal) return null;
+  const [hours] = await pool.query<RowDataPacket[]>(
+    `SELECT weekday, start_time, end_time FROM booking_calendar_hours WHERE calendar_id = ?`,
+    [calendarId],
+  );
+  const nowWall = laWallClockAsUtcDate().getTime();
+  const [busyRows] = await pool.query<RowDataPacket[]>(
+    `SELECT starts_at, ends_at FROM booking_appointments
+     WHERE calendar_id = ? AND status = 'booked' AND ends_at >= ?`,
+    [calendarId, bookingWallString(nowWall - 86_400_000)],
+  );
+  const days = computeBookingSlots(
+    hours.map((h) => ({ weekday: Number(h.weekday), start_time: String(h.start_time), end_time: String(h.end_time) })),
+    {
+      duration_minutes: Number(cal.duration_minutes),
+      buffer_minutes: Number(cal.buffer_minutes),
+      min_notice_hours: Number(cal.min_notice_hours),
+      max_days_ahead: Number(cal.max_days_ahead),
+    },
+    busyRows.map((b) => ({ start: eventStartsAtMs(b.starts_at), end: eventStartsAtMs(b.ends_at) })),
+    nowWall,
+  );
+  return { calendar: cal, days };
+}
+
+/** Event page fields (standalone / attached booking calendar) — admin UI + ATLAS. */
+async function setEventPageBookingCore(
+  companyId: number,
+  patch: { standalone?: unknown; booking_calendar_id?: unknown },
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+  if (!companyId) return { status: 400, body: { error: "Invalid event id" } };
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  const changes: Record<string, unknown> = {};
+  try {
+    if (patch.standalone !== undefined) {
+      sets.push("standalone = ?");
+      args.push(bool01(patch.standalone));
+      changes.standalone = Boolean(bool01(patch.standalone));
+    }
+    if (patch.booking_calendar_id !== undefined) {
+      const raw = patch.booking_calendar_id;
+      const calId = raw === null || raw === "" || Number(raw) === 0 ? null : Number(raw);
+      if (calId != null) {
+        const [[cal]] = await pool.query<RowDataPacket[]>(`SELECT id, is_active FROM booking_calendars WHERE id = ? LIMIT 1`, [calId]);
+        if (!cal) return { status: 404, body: { error: "Booking calendar not found" } };
+        if (!Number(cal.is_active)) return { status: 400, body: { error: "That booking calendar is turned off" } };
+      }
+      sets.push("booking_calendar_id = ?");
+      args.push(calId);
+      changes.booking_calendar_id = calId;
+    }
+    if (!sets.length) return { status: 400, body: { error: "Nothing to update" } };
+    const [res] = await pool.query<ResultSetHeader>(`UPDATE event_companies SET ${sets.join(", ")} WHERE id = ?`, [...args, companyId]);
+    if (!res.affectedRows) return { status: 404, body: { error: "Event not found" } };
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'event_company.booking_updated', 'event_company', ?, ?, 'success')`,
+      [adminId, companyId, JSON.stringify(changes)],
+    );
+    const [[row]] = await pool.query<RowDataPacket[]>(`SELECT * FROM event_companies WHERE id = ? LIMIT 1`, [companyId]);
+    return { status: 200, body: { company: mapEventCompanyRow(row) } };
+  } catch (err: any) {
+    console.error("[admin:event-marketing:booking]", err?.message ?? err);
+    return { status: 500, body: { error: "Unable to update the event page" } };
+  }
+}
+
+/** Public booking: re-checks the slot under a row lock so two people can't take it. */
+async function createBookingAppointmentCore(
+  calendarId: number,
+  b: Record<string, any>,
+): Promise<{ status: number; body: any }> {
+  const firstName = String(b.first_name || "").trim().slice(0, 100);
+  const lastName = String(b.last_name || "").trim().slice(0, 100);
+  const email = String(b.email || "").trim().toLowerCase().slice(0, 255);
+  const phone = String(b.phone || "").trim().slice(0, 30);
+  const lang: "en" | "es" = b.preferred_language === "es" ? "es" : "en";
+  const notes = b.notes != null ? String(b.notes).trim().slice(0, 1000) || null : null;
+  const startsAt = String(b.starts_at || "").trim().replace("T", " ").slice(0, 19);
+  if (!firstName || !lastName || !email || !phone || !startsAt) {
+    return { status: 400, body: { error: "first_name, last_name, email, phone and starts_at are required" } };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { status: 400, body: { error: "Enter a valid email" } };
+  if (phone.replace(/\D/g, "").length < 10) return { status: 400, body: { error: "Enter a valid phone number" } };
+
+  let companyId: number | null = null;
+  let companyName: string | null = null;
+  if (b.company_slug) {
+    const [[co]] = await pool.query<RowDataPacket[]>(
+      `SELECT id, name, booking_calendar_id FROM event_companies WHERE slug = ? AND is_active = 1 LIMIT 1`,
+      [String(b.company_slug).trim().toLowerCase()],
+    );
+    if (co && Number(co.booking_calendar_id) === calendarId) {
+      companyId = Number(co.id);
+      companyName = String(co.name);
+    }
+  }
+
+  const conn = await pool.getConnection();
+  let apptId = 0;
+  let cal: RowDataPacket;
+  let endsAt = "";
+  try {
+    await conn.beginTransaction();
+    const [[locked]] = await conn.query<RowDataPacket[]>(
+      `SELECT * FROM booking_calendars WHERE id = ? AND is_active = 1 LIMIT 1 FOR UPDATE`,
+      [calendarId],
+    );
+    if (!locked) {
+      await conn.rollback();
+      return { status: 404, body: { error: "This calendar is not available" } };
+    }
+    cal = locked;
+    const slots = await loadBookingSlots(calendarId);
+    const free = slots?.days.some((d) => d.slots.includes(startsAt));
+    if (!free) {
+      await conn.rollback();
+      return { status: 409, body: { error: "That time was just taken. Please pick another time.", code: "slot_taken" } };
+    }
+    endsAt = bookingWallString(eventStartsAtMs(startsAt) + Number(cal.duration_minutes) * 60_000);
+    const [[client]] = await conn.query<RowDataPacket[]>(`SELECT id FROM clients WHERE email = ? LIMIT 1`, [email]);
+    const [ins] = await conn.query<ResultSetHeader>(
+      `INSERT INTO booking_appointments
+         (calendar_id, company_id, client_id, starts_at, ends_at, first_name, last_name, email, phone, preferred_language, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [calendarId, companyId, client ? Number(client.id) : null, startsAt, endsAt, firstName, lastName, email, phone, lang, notes],
+    );
+    apptId = ins.insertId;
+    await conn.commit();
+  } catch (err: any) {
+    await conn.rollback().catch(() => undefined);
+    console.error("[public:booking:create]", err?.message ?? err);
+    return { status: 500, body: { error: "We couldn't book that time. Please try again." } };
+  } finally {
+    conn.release();
+  }
+
+  const isEs = lang === "es";
+  const title = String(isEs ? cal.title_es : cal.title_en);
+  const location = String((isEs ? cal.location_es || cal.location_en : cal.location_en) || "");
+  const when = formatEventSessionWhen(startsAt, lang);
+  const icsRow = {
+    id: apptId,
+    ics_uid: `booking-${apptId}@ofgllc.com`,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    title_en: cal.title_en,
+    title_es: cal.title_es,
+    location_en: cal.location_en,
+    location_es: cal.location_es,
+  } as unknown as RowDataPacket;
+  const ics = buildEventSessionIcs(icsRow, lang, APP_URL);
+
+  let emailSent = false;
+  try {
+    const bodyHtml = `<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#334155;">${
+      isEs ? `¡Hola ${escapeHtml(firstName)}! Tu llamada está agendada.` : `Hi ${escapeHtml(firstName)}! Your call is booked.`
+    }</p>
+    <p style="margin:0 0 8px;font-size:15px;font-weight:700;color:#0f172a;">${escapeHtml(title)}</p>
+    <p style="margin:0 0 8px;font-size:14px;color:#334155;">${escapeHtml(when)} (${isEs ? "hora del Pacífico" : "Pacific time"})</p>
+    ${location ? `<p style="margin:0 0 16px;font-size:14px;color:#334155;">${escapeHtml(location)}</p>` : ""}
+    <p style="margin:0 0 16px;font-size:13px;color:#64748b;">${
+      isEs ? "Adjuntamos la invitación para tu calendario. Si necesitas cambiar la hora, responde a este correo." : "The calendar invite is attached. If you need a different time, just reply to this email."
+    }</p>`;
+    await sendEmail({
+      to: email,
+      subject: isEs ? `Llamada agendada — ${when}` : `Call booked — ${when}`,
+      html: emailLayout({ title: isEs ? "Llamada agendada" : "Call booked", preheader: `${title} · ${when}`, bodyHtml, lang }),
+      attachments: [{ filename: "ofg-call.ics", content: ics, contentType: "text/calendar; charset=utf-8" }],
+    });
+    emailSent = true;
+  } catch (e: any) {
+    console.error("[booking] client email", e?.message ?? e);
+  }
+
+  let smsSent = false;
+  try {
+    const fromE164 = await resolveGetCreditReportSmsFromE164();
+    if (fromE164) {
+      await sendSms({
+        to: phone,
+        from: fromE164,
+        body: (isEs
+          ? `Hola ${firstName}, tu llamada con Optimum Financial Group quedó agendada: ${when} (hora del Pacífico).`
+          : `Hi ${firstName}, your call with Optimum Financial Group is booked: ${when} (Pacific time).`
+        ).slice(0, 320),
+      });
+      smsSent = true;
+    }
+  } catch (e: any) {
+    console.error("[booking] client sms", e?.message ?? e);
+  }
+
+  try {
+    if (cal.host_admin_id) {
+      const [[host]] = await pool.query<RowDataPacket[]>(
+        `SELECT email, first_name, preferred_language FROM admins WHERE id = ? AND status = 'active' LIMIT 1`,
+        [Number(cal.host_admin_id)],
+      );
+      if (host?.email) {
+        const hostEs = host.preferred_language === "es";
+        const hostWhen = formatEventSessionWhen(startsAt, hostEs ? "es" : "en");
+        const name = `${firstName} ${lastName}`;
+        await sendEmail({
+          to: String(host.email),
+          subject: hostEs ? `Nueva llamada agendada — ${name}` : `New call booked — ${name}`,
+          html: emailLayout({
+            title: hostEs ? "Nueva llamada" : "New call booked",
+            preheader: `${name} · ${hostWhen}`,
+            bodyHtml: `<p style="margin:0 0 8px;font-size:15px;font-weight:700;color:#0f172a;">${escapeHtml(name)}</p>
+              <p style="margin:0 0 8px;font-size:14px;color:#334155;">${escapeHtml(hostWhen)} · ${escapeHtml(String(cal.name))}${companyName ? ` · ${escapeHtml(companyName)}` : ""}</p>
+              <p style="margin:0 0 8px;font-size:14px;color:#334155;">${escapeHtml(phone)} · ${escapeHtml(email)} · ${lang.toUpperCase()}</p>
+              ${notes ? `<p style="margin:0 0 16px;font-size:14px;color:#64748b;">${escapeHtml(notes)}</p>` : ""}
+              ${emailButton(`${APP_URL}/admin/event-marketing`, hostEs ? "Ver citas" : "View appointments")}`,
+            lang: hostEs ? "es" : "en",
+          }),
+          attachments: [{ filename: "ofg-call.ics", content: buildEventSessionIcs(icsRow, hostEs ? "es" : "en", APP_URL), contentType: "text/calendar; charset=utf-8" }],
+        });
+      }
+    }
+  } catch (e: any) {
+    console.error("[booking] host email", e?.message ?? e);
+  }
+
+  const body: PublicBookingResponse = {
+    ok: true,
+    appointment_id: apptId,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    email_sent: emailSent,
+    sms_sent: smsSent,
+  };
+  return { status: 201, body };
+}
+
 function formatEventSessionWhen(
   startsAt: string | Date,
   lang: "en" | "es",
@@ -39747,6 +40781,8 @@ function mapEventCompanyRow(
     label_slug: String(r.label_slug),
     is_active: Boolean(r.is_active),
     sort_order: Number(r.sort_order || 0),
+    standalone: Boolean(r.standalone),
+    booking_calendar_id: r.booking_calendar_id != null ? Number(r.booking_calendar_id) : null,
     welcome_heading_en: String(r.welcome_heading_en || ""),
     welcome_heading_es: String(r.welcome_heading_es || ""),
     welcome_body_en: String(r.welcome_body_en || ""),
@@ -39985,6 +41021,195 @@ const DEFAULT_EVENT_FORM_FIELDS: Array<{
     sort_order: 70,
   },
 ];
+
+/** Create an event page (company). Shared by the admin route and ATLAS create_event. */
+async function createEventCompanyCore(
+  b: Record<string, any>,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+      const name = String(b.name || "").trim();
+      let slug = String(b.slug || "").trim().toLowerCase();
+      if (!slug && name) slug = slugifyEventCode(name).slice(0, 80);
+      const labelSlug = String(b.label_slug || slug || "")
+        .trim()
+        .toLowerCase();
+      if (!name || !slug || !labelSlug) {
+        return { status: 400, body: { error: "name, slug, and label_slug are required" } };
+      }
+      const defaults = {
+        welcome_heading_en: `Welcome — ${name} + Optimum Financial Group`,
+        welcome_heading_es: `Bienvenidos — ${name} + Optimum Financial Group`,
+        welcome_body_en:
+          "Sign up for the upcoming event. Every family receives a free credit report. We will confirm details by text and email after you register.",
+        welcome_body_es:
+          "Regístrate al próximo evento. Cada familia recibe un reporte de crédito gratis. Confirmaremos los detalles por SMS y correo después de registrarte.",
+        email_subject_en: `You're registered — ${name}`,
+        email_subject_es: `Estás registrado — ${name}`,
+        email_body_en:
+          "Thanks {{first_name}}! You're signed up for {{session_title}} ({{session_when}}{{session_location}}).{{class_note}} Free report: {{report_url}}",
+        email_body_es:
+          "¡Gracias {{first_name}}! Te registraste para {{session_title}} ({{session_when}}{{session_location}}).{{class_note}} Reporte gratis: {{report_url}}",
+        sms_body_en:
+          "Hi {{first_name}}, you're in for {{session_title}} {{session_when}}. Free report: {{report_url}}",
+        sms_body_es:
+          "Hola {{first_name}}, estás registrado/a en {{session_title}} {{session_when}}. Reporte gratis: {{report_url}}",
+      };
+      try {
+        const [ins] = await pool.query<ResultSetHeader>(
+          `INSERT INTO event_companies
+             (slug, name, name_es, label_slug, is_active, sort_order, standalone,
+              welcome_heading_en, welcome_heading_es, welcome_body_en, welcome_body_es,
+              offer_free_report, offer_comic, class_link_url,
+              class_schedule_note_en, class_schedule_note_es,
+              email_subject_en, email_subject_es, email_body_en, email_body_es,
+              sms_body_en, sms_body_es)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            slug.slice(0, 80),
+            name.slice(0, 200),
+            b.name_es != null ? String(b.name_es).trim().slice(0, 200) : null,
+            labelSlug.slice(0, 80),
+            bool01(b.is_active, true),
+            Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : 0,
+            bool01(b.standalone, false),
+            String(b.welcome_heading_en || defaults.welcome_heading_en).slice(0, 500),
+            String(b.welcome_heading_es || defaults.welcome_heading_es).slice(0, 500),
+            String(b.welcome_body_en || defaults.welcome_body_en),
+            String(b.welcome_body_es || defaults.welcome_body_es),
+            bool01(b.offer_free_report, true),
+            bool01(b.offer_comic, false),
+            b.class_link_url != null
+              ? String(b.class_link_url).trim().slice(0, 500) || null
+              : null,
+            b.class_schedule_note_en != null
+              ? String(b.class_schedule_note_en).trim().slice(0, 500) || null
+              : null,
+            b.class_schedule_note_es != null
+              ? String(b.class_schedule_note_es).trim().slice(0, 500) || null
+              : null,
+            String(b.email_subject_en || defaults.email_subject_en).slice(0, 500),
+            String(b.email_subject_es || defaults.email_subject_es).slice(0, 500),
+            String(b.email_body_en || defaults.email_body_en),
+            String(b.email_body_es || defaults.email_body_es),
+            String(b.sms_body_en || defaults.sms_body_en).slice(0, 500),
+            String(b.sms_body_es || defaults.sms_body_es).slice(0, 500),
+          ],
+        );
+        await seedDefaultEventFormFields(ins.insertId);
+        if (b.booking_calendar_id !== undefined && b.booking_calendar_id !== null) {
+          const linked = await setEventPageBookingCore(ins.insertId, { booking_calendar_id: b.booking_calendar_id }, adminId);
+          if (linked.status !== 200) console.warn("[admin:event-marketing:create-company] calendar not linked", linked.body);
+        }
+        await pool.query(
+          `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+           VALUES ('admin', ?, 'event_company.created', 'event_company', ?, ?, 'success')`,
+          [adminId, ins.insertId, JSON.stringify({ slug, name })],
+        );
+        const detail = await loadEventCompanyDetail(ins.insertId);
+        return { status: 201, body: detail };
+      } catch (err: any) {
+        const friendly = mapFriendlyError(err, { duplicateLabel: "slug" });
+        if (friendly) return { status: friendly.status, body: { error: friendly.error } };
+        console.error("[admin:event-marketing:create-company]", err?.message ?? err);
+        return { status: 500, body: { error: "Unable to create company" } };
+      }
+}
+
+/** Update an event page (company). Shared by the admin route and ATLAS update_event. */
+async function updateEventCompanyCore(
+  id: number,
+  b: Record<string, any>,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+      if (!id || Number.isNaN(id)) {
+        return { status: 400, body: { error: "Invalid company id" } };
+      }
+      const updates: string[] = [];
+      const args: unknown[] = [];
+      const setStr = (col: string, val: unknown, max?: number) => {
+        updates.push(`${col} = ?`);
+        const s = val == null ? null : String(val).trim();
+        args.push(s == null ? null : max ? s.slice(0, max) : s);
+      };
+      if (b.slug !== undefined) setStr("slug", String(b.slug).toLowerCase(), 80);
+      if (b.name !== undefined) setStr("name", b.name, 200);
+      if (b.name_es !== undefined) setStr("name_es", b.name_es, 200);
+      if (b.label_slug !== undefined)
+        setStr("label_slug", String(b.label_slug).toLowerCase(), 80);
+      if (b.is_active !== undefined) {
+        updates.push("is_active = ?");
+        args.push(bool01(b.is_active));
+      }
+      if (b.sort_order !== undefined) {
+        updates.push("sort_order = ?");
+        args.push(Number(b.sort_order) || 0);
+      }
+      if (b.welcome_heading_en !== undefined)
+        setStr("welcome_heading_en", b.welcome_heading_en, 500);
+      if (b.welcome_heading_es !== undefined)
+        setStr("welcome_heading_es", b.welcome_heading_es, 500);
+      if (b.welcome_body_en !== undefined) setStr("welcome_body_en", b.welcome_body_en);
+      if (b.welcome_body_es !== undefined) setStr("welcome_body_es", b.welcome_body_es);
+      if (b.offer_free_report !== undefined) {
+        updates.push("offer_free_report = ?");
+        args.push(bool01(b.offer_free_report));
+      }
+      if (b.offer_comic !== undefined) {
+        updates.push("offer_comic = ?");
+        args.push(bool01(b.offer_comic));
+      }
+      if (b.class_link_url !== undefined)
+        setStr("class_link_url", b.class_link_url, 500);
+      if (b.class_schedule_note_en !== undefined)
+        setStr("class_schedule_note_en", b.class_schedule_note_en, 500);
+      if (b.class_schedule_note_es !== undefined)
+        setStr("class_schedule_note_es", b.class_schedule_note_es, 500);
+      if (b.email_subject_en !== undefined)
+        setStr("email_subject_en", b.email_subject_en, 500);
+      if (b.email_subject_es !== undefined)
+        setStr("email_subject_es", b.email_subject_es, 500);
+      if (b.email_body_en !== undefined) setStr("email_body_en", b.email_body_en);
+      if (b.email_body_es !== undefined) setStr("email_body_es", b.email_body_es);
+      if (b.sms_body_en !== undefined) setStr("sms_body_en", b.sms_body_en, 500);
+      if (b.sms_body_es !== undefined) setStr("sms_body_es", b.sms_body_es, 500);
+      const bookingPatch: { standalone?: unknown; booking_calendar_id?: unknown } = {};
+      if (b.standalone !== undefined) bookingPatch.standalone = b.standalone;
+      if (b.booking_calendar_id !== undefined) bookingPatch.booking_calendar_id = b.booking_calendar_id;
+      const hasBookingPatch = Object.keys(bookingPatch).length > 0;
+
+      if (updates.length === 0 && !hasBookingPatch) {
+        return { status: 400, body: { error: "Nothing to update" } };
+      }
+      try {
+        if (hasBookingPatch) {
+          const linked = await setEventPageBookingCore(id, bookingPatch, adminId);
+          if (linked.status !== 200) return linked;
+        }
+        if (updates.length) {
+          args.push(id);
+          const [result] = await pool.query<ResultSetHeader>(
+            `UPDATE event_companies SET ${updates.join(", ")} WHERE id = ?`,
+            args,
+          );
+          if (result.affectedRows === 0) {
+            return { status: 404, body: { error: "Not found" } };
+          }
+          await pool.query(
+            `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+             VALUES ('admin', ?, 'event_company.updated', 'event_company', ?, ?, 'success')`,
+            [adminId, id, JSON.stringify(Object.fromEntries(Object.entries(b).filter(([k]) => k !== "confirm" && k !== "confirm_phrase")))],
+          );
+        }
+        const detail = await loadEventCompanyDetail(id);
+        if (!detail) return { status: 404, body: { error: "Not found" } };
+        return { status: 200, body: detail };
+      } catch (err: any) {
+        const friendly = mapFriendlyError(err, { duplicateLabel: "slug" });
+        if (friendly) return { status: friendly.status, body: { error: friendly.error } };
+        console.error("[admin:event-marketing:put-company]", err?.message ?? err);
+        return { status: 500, body: { error: "Unable to update company" } };
+      }
+}
 
 async function seedDefaultEventFormFields(companyId: number): Promise<void> {
   for (const f of DEFAULT_EVENT_FORM_FIELDS) {
@@ -40699,7 +41924,8 @@ function buildEventSessionIcs(s: RowDataPacket, lang: "en" | "es", url: string):
     "END:STANDARD",
     "END:VTIMEZONE",
     "BEGIN:VEVENT",
-    `UID:event-session-${Number(s.id)}@ofgllc.com`,
+    // Booking appointments pass their own UID so they never collide with sessions.
+    `UID:${s.ics_uid ? String(s.ics_uid) : `event-session-${Number(s.id)}@ofgllc.com`}`,
     `DTSTAMP:${stamp}`,
     `DTSTART;TZID=America/Los_Angeles:${fmt(s.starts_at as string | Date)}`,
     `DTEND;TZID=America/Los_Angeles:${fmt(end)}`,
@@ -61877,6 +63103,14 @@ function buildApp() {
       }
       const company = mapEventCompanyRow(companyRows[0]);
       const companyId = company.id;
+      let bookingCalendar: PublicBookingCalendar | null = null;
+      if (company.booking_calendar_id) {
+        const [[bc]] = await pool.query<RowDataPacket[]>(
+          `SELECT * FROM booking_calendars WHERE id = ? AND is_active = 1 LIMIT 1`,
+          [company.booking_calendar_id],
+        );
+        if (bc) bookingCalendar = mapPublicBookingCalendar(bc);
+      }
 
       const [seriesRows] = await pool.query<RowDataPacket[]>(
         `SELECT * FROM event_series
@@ -61919,8 +63153,10 @@ function buildApp() {
       }
 
       res.json({
-        companies,
+        // Standalone pages show only themselves (no other events' tabs).
+        companies: company.standalone ? companies.filter((c) => c.id === companyId) : companies,
         company,
+        booking_calendar: bookingCalendar,
         series: seriesRows.map(mapEventSeriesRow),
         sessions: sessionRows.map((r) => mapEventSessionRow(r, company.slug)),
         form_fields: fieldRows.map(mapEventFormFieldRow),
@@ -62509,85 +63745,9 @@ function buildApp() {
     "/api/admin/event-marketing/companies",
     requireAdmin,
     denyAffiliateAccess,
-    async (req, res) => {
-      const b = req.body || {};
-      const name = String(b.name || "").trim();
-      let slug = String(b.slug || "").trim().toLowerCase();
-      if (!slug && name) slug = slugifyEventCode(name).slice(0, 80);
-      const labelSlug = String(b.label_slug || slug || "")
-        .trim()
-        .toLowerCase();
-      if (!name || !slug || !labelSlug) {
-        return res
-          .status(400)
-          .json({ error: "name, slug, and label_slug are required" });
-      }
-      const defaults = {
-        welcome_heading_en: `Welcome — ${name} + Optimum Financial Group`,
-        welcome_heading_es: `Bienvenidos — ${name} + Optimum Financial Group`,
-        welcome_body_en:
-          "Sign up for the upcoming event. Every family receives a free credit report. We will confirm details by text and email after you register.",
-        welcome_body_es:
-          "Regístrate al próximo evento. Cada familia recibe un reporte de crédito gratis. Confirmaremos los detalles por SMS y correo después de registrarte.",
-        email_subject_en: `You're registered — ${name}`,
-        email_subject_es: `Estás registrado — ${name}`,
-        email_body_en:
-          "Thanks {{first_name}}! You're signed up for {{session_title}} ({{session_when}}{{session_location}}).{{class_note}} Free report: {{report_url}}",
-        email_body_es:
-          "¡Gracias {{first_name}}! Te registraste para {{session_title}} ({{session_when}}{{session_location}}).{{class_note}} Reporte gratis: {{report_url}}",
-        sms_body_en:
-          "Hi {{first_name}}, you're in for {{session_title}} {{session_when}}. Free report: {{report_url}}",
-        sms_body_es:
-          "Hola {{first_name}}, estás registrado/a en {{session_title}} {{session_when}}. Reporte gratis: {{report_url}}",
-      };
-      try {
-        const [ins] = await pool.query<ResultSetHeader>(
-          `INSERT INTO event_companies
-             (slug, name, name_es, label_slug, is_active, sort_order,
-              welcome_heading_en, welcome_heading_es, welcome_body_en, welcome_body_es,
-              offer_free_report, offer_comic, class_link_url,
-              class_schedule_note_en, class_schedule_note_es,
-              email_subject_en, email_subject_es, email_body_en, email_body_es,
-              sms_body_en, sms_body_es)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            slug.slice(0, 80),
-            name.slice(0, 200),
-            b.name_es != null ? String(b.name_es).trim().slice(0, 200) : null,
-            labelSlug.slice(0, 80),
-            bool01(b.is_active, true),
-            Number.isFinite(Number(b.sort_order)) ? Number(b.sort_order) : 0,
-            String(b.welcome_heading_en || defaults.welcome_heading_en).slice(0, 500),
-            String(b.welcome_heading_es || defaults.welcome_heading_es).slice(0, 500),
-            String(b.welcome_body_en || defaults.welcome_body_en),
-            String(b.welcome_body_es || defaults.welcome_body_es),
-            bool01(b.offer_free_report, true),
-            bool01(b.offer_comic, false),
-            b.class_link_url != null
-              ? String(b.class_link_url).trim().slice(0, 500) || null
-              : null,
-            b.class_schedule_note_en != null
-              ? String(b.class_schedule_note_en).trim().slice(0, 500) || null
-              : null,
-            b.class_schedule_note_es != null
-              ? String(b.class_schedule_note_es).trim().slice(0, 500) || null
-              : null,
-            String(b.email_subject_en || defaults.email_subject_en).slice(0, 500),
-            String(b.email_subject_es || defaults.email_subject_es).slice(0, 500),
-            String(b.email_body_en || defaults.email_body_en),
-            String(b.email_body_es || defaults.email_body_es),
-            String(b.sms_body_en || defaults.sms_body_en).slice(0, 500),
-            String(b.sms_body_es || defaults.sms_body_es).slice(0, 500),
-          ],
-        );
-        await seedDefaultEventFormFields(ins.insertId);
-        const detail = await loadEventCompanyDetail(ins.insertId);
-        res.status(201).json(detail);
-      } catch (err: any) {
-        if (sendFriendlyError(res, err, { duplicateLabel: "slug" })) return;
-        console.error("[admin:event-marketing:create-company]", err?.message ?? err);
-        res.status(500).json({ error: "Unable to create company" });
-      }
+    async (req: AuthedRequest, res) => {
+      const out = await createEventCompanyCore(req.body || {}, req.auth?.id ?? null);
+      res.status(out.status).json(out.body);
     },
   );
 
@@ -62615,80 +63775,9 @@ function buildApp() {
     "/api/admin/event-marketing/companies/:id",
     requireAdmin,
     denyAffiliateAccess,
-    async (req, res) => {
-      const id = Number(req.params.id);
-      if (!id || Number.isNaN(id)) {
-        return res.status(400).json({ error: "Invalid company id" });
-      }
-      const b = req.body || {};
-      const updates: string[] = [];
-      const args: unknown[] = [];
-      const setStr = (col: string, val: unknown, max?: number) => {
-        updates.push(`${col} = ?`);
-        const s = val == null ? null : String(val).trim();
-        args.push(s == null ? null : max ? s.slice(0, max) : s);
-      };
-      if (b.slug !== undefined) setStr("slug", String(b.slug).toLowerCase(), 80);
-      if (b.name !== undefined) setStr("name", b.name, 200);
-      if (b.name_es !== undefined) setStr("name_es", b.name_es, 200);
-      if (b.label_slug !== undefined)
-        setStr("label_slug", String(b.label_slug).toLowerCase(), 80);
-      if (b.is_active !== undefined) {
-        updates.push("is_active = ?");
-        args.push(bool01(b.is_active));
-      }
-      if (b.sort_order !== undefined) {
-        updates.push("sort_order = ?");
-        args.push(Number(b.sort_order) || 0);
-      }
-      if (b.welcome_heading_en !== undefined)
-        setStr("welcome_heading_en", b.welcome_heading_en, 500);
-      if (b.welcome_heading_es !== undefined)
-        setStr("welcome_heading_es", b.welcome_heading_es, 500);
-      if (b.welcome_body_en !== undefined) setStr("welcome_body_en", b.welcome_body_en);
-      if (b.welcome_body_es !== undefined) setStr("welcome_body_es", b.welcome_body_es);
-      if (b.offer_free_report !== undefined) {
-        updates.push("offer_free_report = ?");
-        args.push(bool01(b.offer_free_report));
-      }
-      if (b.offer_comic !== undefined) {
-        updates.push("offer_comic = ?");
-        args.push(bool01(b.offer_comic));
-      }
-      if (b.class_link_url !== undefined)
-        setStr("class_link_url", b.class_link_url, 500);
-      if (b.class_schedule_note_en !== undefined)
-        setStr("class_schedule_note_en", b.class_schedule_note_en, 500);
-      if (b.class_schedule_note_es !== undefined)
-        setStr("class_schedule_note_es", b.class_schedule_note_es, 500);
-      if (b.email_subject_en !== undefined)
-        setStr("email_subject_en", b.email_subject_en, 500);
-      if (b.email_subject_es !== undefined)
-        setStr("email_subject_es", b.email_subject_es, 500);
-      if (b.email_body_en !== undefined) setStr("email_body_en", b.email_body_en);
-      if (b.email_body_es !== undefined) setStr("email_body_es", b.email_body_es);
-      if (b.sms_body_en !== undefined) setStr("sms_body_en", b.sms_body_en, 500);
-      if (b.sms_body_es !== undefined) setStr("sms_body_es", b.sms_body_es, 500);
-
-      if (updates.length === 0) {
-        return res.status(400).json({ error: "Nothing to update" });
-      }
-      try {
-        args.push(id);
-        const [result] = await pool.query<ResultSetHeader>(
-          `UPDATE event_companies SET ${updates.join(", ")} WHERE id = ?`,
-          args,
-        );
-        if (result.affectedRows === 0) {
-          return res.status(404).json({ error: "Not found" });
-        }
-        const detail = await loadEventCompanyDetail(id);
-        res.json(detail);
-      } catch (err: any) {
-        if (sendFriendlyError(res, err, { duplicateLabel: "slug" })) return;
-        console.error("[admin:event-marketing:put-company]", err?.message ?? err);
-        res.status(500).json({ error: "Unable to update company" });
-      }
+    async (req: AuthedRequest, res) => {
+      const out = await updateEventCompanyCore(Number(req.params.id), req.body || {}, req.auth?.id ?? null);
+      res.status(out.status).json(out.body);
     },
   );
 
@@ -63382,6 +64471,69 @@ function buildApp() {
       res.status(out.status).json(out.body);
     },
   );
+
+  // ── Booking calendars: 1:1 call scheduling shown on event pages ──
+  // Same cores back the ATLAS tools (list/create/update_booking_calendar, list_appointments).
+  app.get("/api/admin/booking-calendars", requireAdmin, denyAffiliateAccess, async (_req, res) => {
+    const out = await loadBookingCalendarsCore();
+    res.status(out.status).json(out.body);
+  });
+
+  app.post("/api/admin/booking-calendars", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const out = await saveBookingCalendarCore(null, req.body || {}, req.auth?.id ?? null);
+    res.status(out.status).json(out.body);
+  });
+
+  app.put("/api/admin/booking-calendars/:id", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid calendar id" });
+    const out = await saveBookingCalendarCore(id, req.body || {}, req.auth?.id ?? null);
+    res.status(out.status).json(out.body);
+  });
+
+  app.get("/api/admin/booking-appointments", requireAdmin, denyAffiliateAccess, async (req, res) => {
+    const out = await loadBookingAppointmentsCore({
+      calendar_id: Number(req.query.calendar_id) || undefined,
+      company_id: Number(req.query.company_id) || undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      upcoming_only: String(req.query.upcoming || "") === "1",
+      limit: Number(req.query.limit) || undefined,
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  app.patch("/api/admin/booking-appointments/:id", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    const out = await updateBookingAppointmentStatusCore(
+      Number(req.params.id),
+      String((req.body || {}).status || ""),
+      req.auth?.id ?? null,
+    );
+    res.status(out.status).json(out.body);
+  });
+
+  app.get("/api/public/booking/:calendarId/slots", async (req, res) => {
+    if (hitRateLimit(rateLimitKey(req, "public-booking-slots"), 120, 15 * 60 * 1000)) {
+      return res.status(429).json({ error: "Too many requests. Try again later." });
+    }
+    try {
+      const out = await loadBookingSlots(Number(req.params.calendarId) || 0);
+      if (!out) return res.status(404).json({ error: "This calendar is not available" });
+      res.setHeader("Cache-Control", "no-store");
+      const body: PublicBookingSlotsResponse = { calendar: mapPublicBookingCalendar(out.calendar), days: out.days };
+      res.json(body);
+    } catch (err: any) {
+      console.error("[public:booking:slots]", err?.message ?? err);
+      res.status(500).json({ error: "Unable to load times" });
+    }
+  });
+
+  app.post("/api/public/booking/:calendarId/book", async (req, res) => {
+    if (hitRateLimit(rateLimitKey(req, "public-booking-book"), 8, 15 * 60 * 1000)) {
+      return res.status(429).json({ error: "Too many requests. Try again later." });
+    }
+    const out = await createBookingAppointmentCore(Number(req.params.calendarId) || 0, req.body || {});
+    res.status(out.status).json(out.body);
+  });
 
   // ============================================================================
   // PUBLIC BUSINESS FUNDING — /funding multi-step wizard

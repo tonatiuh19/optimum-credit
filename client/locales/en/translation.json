@@ -4719,5 +4719,80 @@
     "expires": "expires {{date}}",
     "disconnect": "Disconnect",
     "security": "The extension can only send reports and look up clients for a report. It cannot open client files or change anything else, and you can disconnect it here at any time. Access expires after 90 days."
+  },
+  "booking": {
+    "admin": {
+      "title": "Booking calendars",
+      "description": "Weekly hours for 1:1 calls. Attach a calendar to an event page (event settings → Booking calendar) and visitors pick a free time there.",
+      "new": "New calendar",
+      "newTitle": "New booking calendar",
+      "editTitle": "Edit booking calendar",
+      "edit": "Edit",
+      "save": "Save calendar",
+      "loading": "Loading calendars…",
+      "empty": "No booking calendars yet. Create one, then attach it to an event page.",
+      "summary": "{{minutes}} min calls · {{count}} upcoming",
+      "off": "Off",
+      "noHours": "No weekly hours set",
+      "noHost": "No host",
+      "notOnPages": "Not on any event page yet",
+      "upcoming": "Upcoming calls",
+      "noAppointments": "No upcoming calls.",
+      "addHours": "Add hours",
+      "removeHours": "Remove these hours",
+      "from": "From",
+      "to": "To",
+      "hoursHint": "Pacific time. Add several rows for the same day to leave a lunch break.",
+      "timeFormat": "Use HH:MM",
+      "endAfterStart": "End must be after start",
+      "needHours": "Add at least one block of hours",
+      "locationPlaceholder": "Phone call, or a Zoom link",
+      "standalone": "Show this page alone",
+      "standaloneHint": "On: the page hides the tabs for the other events, even on the general /e link.",
+      "pageCalendar": "Booking calendar",
+      "noCalendar": "None",
+      "pageCalendarHint": "Visitors can book a call on this page at the calendar's free times.",
+      "fields": {
+        "name": "Internal name",
+        "title_en": "Title (English)",
+        "title_es": "Title (Spanish)",
+        "duration_minutes": "Call length (min)",
+        "buffer_minutes": "Gap after (min)",
+        "min_notice_hours": "Min notice (hours)",
+        "max_days_ahead": "Days ahead",
+        "host": "Takes the calls",
+        "location_en": "Where (English)",
+        "location_es": "Where (Spanish)",
+        "hours": "Weekly hours",
+        "is_active": "Calendar on"
+      }
+    },
+    "status": {
+      "booked": "Booked",
+      "completed": "Completed",
+      "no_show": "No-show",
+      "cancelled": "Cancelled"
+    },
+    "public": {
+      "minutes": "{{count}} min",
+      "pacific": "Times in Pacific time",
+      "pacificShort": "Pacific",
+      "pickDay": "Pick a day",
+      "noTimes": "No times available right now. Please check back soon.",
+      "change": "Change",
+      "confirm": "Book my call",
+      "doneTitle": "Your call is booked!",
+      "doneEmail": "We sent the confirmation and a calendar invite to your email.",
+      "doneNoEmail": "You're booked. We'll contact you at the time you chose.",
+      "invalidEmail": "Enter a valid email",
+      "invalidPhone": "Enter a 10-digit phone number",
+      "fields": {
+        "first_name": "First name",
+        "last_name": "Last name",
+        "email": "Email",
+        "phone": "Phone",
+        "notes": "Anything we should know? (optional)"
+      }
+    }
   }
 }

@@ -1547,6 +1547,114 @@ paths:
         "200": { description: "{ qr: EventPrintedQr }" }
         "400": { description: Invalid id, or the session is over/cancelled/inactive }
         "404": { description: QR code or session not found }
+  /admin/booking-calendars:
+    get:
+      tags: [Event Marketing]
+      summary: List booking calendars (1:1 call scheduling) and possible hosts
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ calendars: BookingCalendar[], hosts: { id, name }[] }" }
+    post:
+      tags: [Event Marketing]
+      summary: Create a booking calendar
+      description: Any admin. Audited as booking_calendar.created. Also available to the admin AI / MCP as create_booking_calendar.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingCalendarSave" }
+      responses:
+        "201": { description: "{ calendar: BookingCalendar }" }
+        "400": { description: Invalid field or hours }
+  /admin/booking-calendars/{id}:
+    put:
+      tags: [Event Marketing]
+      summary: Update a booking calendar
+      description: Only the fields sent change; hours, when sent, replaces the weekly schedule. Booked calls are kept. Audited as booking_calendar.updated. MCP update_booking_calendar.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingCalendarSave" }
+      responses:
+        "200": { description: "{ calendar: BookingCalendar }" }
+        "400": { description: Invalid field or hours }
+        "404": { description: Not found }
+  /admin/booking-appointments:
+    get:
+      tags: [Event Marketing]
+      summary: List booked calls
+      description: MCP list_appointments.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: calendar_id, schema: { type: integer } }
+        - { in: query, name: company_id, schema: { type: integer } }
+        - { in: query, name: status, schema: { type: string, enum: [booked, cancelled, completed, no_show] } }
+        - { in: query, name: upcoming, schema: { type: string, enum: ["1"] }, description: "1 = from (now - 1h) on, soonest first" }
+        - { in: query, name: limit, schema: { type: integer, maximum: 500 } }
+      responses:
+        "200": { description: "{ appointments: BookingAppointment[] }" }
+  /admin/booking-appointments/{id}:
+    patch:
+      tags: [Event Marketing]
+      summary: Set a booked call's status
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [booked, cancelled, completed, no_show] }
+      responses:
+        "200": { description: "{ appointment: BookingAppointment }" }
+        "404": { description: Not found }
+  /public/booking/{calendarId}/slots:
+    get:
+      tags: [Event Marketing]
+      summary: Free call times for a booking calendar
+      description: Slots are America/Los_Angeles wall clock ("YYYY-MM-DD HH:MM:SS"), grouped by date, honoring weekly hours, call length, gap, minimum notice and days ahead. Rate limited.
+      parameters:
+        - { in: path, name: calendarId, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: "{ calendar: PublicBookingCalendar, days: { date, slots[] }[] }" }
+        "404": { description: Calendar missing or turned off }
+  /public/booking/{calendarId}/book:
+    post:
+      tags: [Event Marketing]
+      summary: Book a call
+      description: Re-checks the slot under a row lock (409 slot_taken if someone got it first). Sends the visitor an email with an .ics invite plus an SMS, and emails the host. Rate limited (8 per 15 min).
+      parameters:
+        - { in: path, name: calendarId, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at, first_name, last_name, email, phone]
+              properties:
+                company_slug: { type: string, description: Event page it was booked from }
+                starts_at: { type: string, example: "2026-12-16 10:30:00" }
+                first_name: { type: string }
+                last_name: { type: string }
+                email: { type: string }
+                phone: { type: string }
+                preferred_language: { type: string, enum: [en, es] }
+                notes: { type: string, maxLength: 1000 }
+      responses:
+        "201": { description: "{ ok, appointment_id, starts_at, ends_at, email_sent, sms_sent }" }
+        "400": { description: Missing or invalid field }
+        "404": { description: Calendar missing or turned off }
+        "409": { description: Slot taken }
   /public/event-marketing:
     get:
       tags: [Event Marketing]
@@ -1765,6 +1873,7 @@ paths:
     put:
       tags: [Event Marketing, Admin]
       summary: Update event company
+      description: Only the fields sent change. Also used by the admin AI / MCP (update_event, set_event_standalone, attach_calendar_to_event). Audited as event_company.updated / event_company.booking_updated.
       security: [{ BearerAuth: [] }]
       parameters:
         - name: id
@@ -1776,6 +1885,9 @@ paths:
           application/json:
             schema:
               type: object
+              properties:
+                standalone: { type: boolean, description: true = the public page hides the other events' tabs }
+                booking_calendar_id: { type: integer, nullable: true, description: Booking calendar shown on the page (null = none; must be active) }
       responses:
         "200":
           description: Updated detail
@@ -2444,7 +2556,7 @@ paths:
                   slug: { type: string }
                   first_name: { type: string }
                   redirect_path:
-                    { type: string, example: /credit-analysis?ref=juan-perez }
+                    { type: string, example: "/credit-analysis?ref=juan-perez" }
                   links:
                     type: object
                     description: short_default, short_analysis, short_pricing, analysis_ref, pricing_ref
@@ -11034,6 +11146,30 @@ components:
       bearerFormat: JWT
 
   schemas:
+    BookingCalendarSave:
+      type: object
+      properties:
+        name: { type: string }
+        title_en: { type: string }
+        title_es: { type: string }
+        duration_minutes: { type: integer, minimum: 5, maximum: 480, default: 30 }
+        buffer_minutes: { type: integer, minimum: 0, maximum: 240, default: 0 }
+        min_notice_hours: { type: integer, minimum: 0, maximum: 720, default: 2 }
+        max_days_ahead: { type: integer, minimum: 1, maximum: 120, default: 30 }
+        host_admin_id: { type: integer, nullable: true }
+        location_en: { type: string, nullable: true }
+        location_es: { type: string, nullable: true }
+        is_active: { type: boolean }
+        hours:
+          type: array
+          description: Weekly hours, Pacific wall clock
+          items:
+            type: object
+            required: [weekday, start_time, end_time]
+            properties:
+              weekday: { type: integer, minimum: 0, maximum: 6, description: 0 = Sunday }
+              start_time: { type: string, example: "10:00" }
+              end_time: { type: string, example: "14:00" }
     CreditRepairCase:
       type: object
       properties:

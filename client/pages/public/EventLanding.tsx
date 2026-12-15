@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EventBookingCard } from "@/components/booking/EventBookingCard";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   clearPublicRegisterLocal,
@@ -436,6 +437,13 @@ export default function EventLanding() {
               </Button>
             </form>
           </>
+        )}
+
+        {company && publicLanding?.booking_calendar && (
+          <EventBookingCard
+            calendar={publicLanding.booking_calendar}
+            companySlug={company.slug}
+          />
         )}
       </EventPublicShell>
     </>

@@ -34,6 +34,7 @@ import funding from "./slices/fundingSlice";
 import prepaidOnboard from "./slices/prepaidOnboardSlice";
 import contacts from "./slices/contactsSlice";
 import eventMarketing from "./slices/eventMarketingSlice";
+import booking from "./slices/bookingSlice";
 
 export const store = configureStore({
   reducer: {
@@ -72,6 +73,7 @@ export const store = configureStore({
     prepaidOnboard,
     contacts,
     eventMarketing,
+    booking,
   },
   middleware: (getDefault) => getDefault({ serializableCheck: false }),
 });
