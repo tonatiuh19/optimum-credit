@@ -24,6 +24,7 @@ import {
   ArchiveRestore,
   Instagram,
   Loader2,
+  Users,
 } from "lucide-react";
 import { getSharedAblyClient, isAblyPermanentlyUnavailable } from "@/lib/ably-client";
 import type { RealtimeChannel } from "ably";
@@ -124,6 +125,7 @@ import { SocialPlatformBadge } from "@/components/conversations/SocialPlatformBa
 import { SocialReplyWindowChip } from "@/components/conversations/SocialReplyWindowChip";
 import { SocialMessageAttachments } from "@/components/conversations/SocialMessageAttachments";
 import { ConversationsFilterBar } from "@/components/conversations/ConversationsFilterBar";
+import { GroupTextsHub } from "@/components/conversations/GroupTextsHub";
 import { loadFilterPrefs, saveFilterPrefs, type ConversationsFilterPrefs } from "@/lib/conversationsFilterPrefs";
 import { socialReplyWindowState } from "@/lib/socialReplyWindow";
 
@@ -170,6 +172,11 @@ export default function AdminConversations() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const dispatch = useAppDispatch();
+  /** Group texts (group MMS) open in their own hub; ?group=<id> deep-links from notifications. */
+  const [groupMode, setGroupMode] = useState(() => Boolean(searchParams.get("group")));
+  useEffect(() => {
+    if (searchParams.get("group")) setGroupMode(true);
+  }, [searchParams]);
   const authUser = useAppSelector((s) => s.adminAuth.user);
   const {
     accessEnabled,
@@ -1840,6 +1847,18 @@ export default function AdminConversations() {
                 {t("conversations.voice.dial")}
               </span>
             </Button>
+            {hubChannel !== "social" && (
+              <Button
+                size="sm"
+                variant={groupMode ? "default" : "outline"}
+                className="inline-flex items-center gap-1.5"
+                onClick={() => setGroupMode((v) => !v)}
+                title={t("groupTexts.title")}
+              >
+                <Users className="w-4 h-4" />
+                <span className="hidden lg:inline">{t("groupTexts.title")}</span>
+              </Button>
+            )}
             {!guideOpen && (
               <Button
                 size="sm"
@@ -1867,6 +1886,16 @@ export default function AdminConversations() {
       />
       </div>
 
+      {groupMode ? (
+        <GroupTextsHub
+          initialGroupId={Number(searchParams.get("group")) || null}
+          onExit={() => {
+            setGroupMode(false);
+            if (searchParams.get("group")) navigate("/admin/conversations", { replace: true });
+          }}
+        />
+      ) : (
+      <>
       {guideOpen && (
         <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5 relative shrink-0">
           <button
@@ -2720,6 +2749,8 @@ export default function AdminConversations() {
                 </div>
         )}
       </div>
+      </>
+      )}
 
       <Dialog open={composeOpen} onOpenChange={handleComposeOpenChange}>
         <DialogContent className="sm:max-w-lg p-0 gap-0 overflow-hidden max-h-[90vh] overflow-y-auto">

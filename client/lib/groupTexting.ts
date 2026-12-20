@@ -1,0 +1,26 @@
+/** Group texting helpers shared by the UI (server rules live in api/index.ts). */
+
+/** Twilio group MMS: up to 10 participants, one of them our OFG line. */
+export const GROUP_TEXT_MAX_PEOPLE = 9;
+
+/** Splits pasted numbers (commas, semicolons, new lines). */
+export function groupPhonesFromText(raw: string): string[] {
+  return String(raw || "")
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** US/Canada long code (no toll-free), same rule as the server. */
+export function isUsMobileForGroup(raw: string): boolean {
+  const d = String(raw || "").replace(/\D/g, "");
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
+  return /^[2-9]\d{2}[2-9]\d{6}$/.test(ten) && !/^8(00|33|44|55|66|77|88)/.test(ten);
+}
+
+/** +19496740714 → (949) 674-0714 */
+export function formatUsPhone(e164: string): string {
+  const d = String(e164 || "").replace(/\D/g, "");
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
+  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : e164;
+}

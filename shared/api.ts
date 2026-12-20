@@ -3547,3 +3547,83 @@ export interface PublicBookingResponse {
   email_sent: boolean;
   sms_sent: boolean;
 }
+
+// ── Group texting (Twilio Conversations group MMS on staff lines) ────────────
+export type GroupTextingBlockedReason =
+  | "inactive"
+  | "not_assigned"
+  | "not_in_twilio"
+  | "not_us_long_code"
+  | "no_mms";
+
+export interface GroupTextingLine {
+  id: number;
+  e164: string;
+  friendly_name: string | null;
+  owner_admin_id: number | null;
+  owner_name: string | null;
+  enabled: boolean;
+  eligible: boolean;
+  blocked_reason: GroupTextingBlockedReason | null;
+}
+
+export interface GroupTextMember {
+  id: number;
+  phone_e164: string;
+  display_name: string | null;
+  client_id: number | null;
+  contact_id: number | null;
+  removed: boolean;
+  removed_reason: "staff" | "opt_out" | "phone_side" | "sync" | null;
+  opted_out: boolean;
+}
+
+export interface GroupTextSummary {
+  id: number;
+  name: string;
+  ofg_number_id: number | null;
+  line_e164: string | null;
+  line_owner_name: string | null;
+  /** False when a super admin turned group texting off for the line: read-only. */
+  line_enabled: boolean;
+  status: "open" | "snoozed" | "closed" | "archived";
+  origin: "staff" | "phone";
+  parent_conversation_id: number | null;
+  last_message_at: string | null;
+  last_message_preview: string | null;
+  unread_count: number;
+  members: GroupTextMember[];
+}
+
+export interface GroupTextMessage {
+  id: number;
+  direction: "inbound" | "outbound" | "internal" | "system";
+  body: string | null;
+  media_url: string | null;
+  media_content_type: string | null;
+  from_address: string | null;
+  provider_status: string | null;
+  sent_by_admin_id: number | null;
+  sent_by_admin_name: string | null;
+  created_at: string;
+}
+
+export interface GroupTextDetail {
+  group: GroupTextSummary;
+  messages: GroupTextMessage[];
+  warning?: string;
+}
+
+export interface GroupTextsListResponse {
+  groups: GroupTextSummary[];
+  /** Enabled lines this admin can start groups from. */
+  lines: GroupTextingLine[];
+}
+
+export interface CreateGroupTextRequest {
+  ofg_number_id: number;
+  phones: string[];
+  name?: string | null;
+  body: string;
+  members_know_each_other: boolean;
+}

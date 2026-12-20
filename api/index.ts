@@ -88,6 +88,7 @@ import type {
   ReferralPartnerLeaderboardResponse,
 } from "../shared/api";
 import type { InfoRequestPresetKey, ReportNarrativeFix, BulkReportCandidate, BulkReportIdentifyResult } from "../shared/api";
+import type { GroupTextingLine, GroupTextSummary, GroupTextDetail, GroupTextsListResponse } from "../shared/api";
 // ============================================================================
 // INLINED HELPERS (Vercel serverless — do NOT runtime-import sibling api/*.ts)
 // Unit tests import from ./progressReportAlerts, ./ofgReportClaudeEnhance,
@@ -3264,6 +3265,8 @@ function adminAiRoleAllowed(role: string | null | undefined): boolean {
 /** Every confirm-gated write tool (aliases included). Single source for the
  *  affiliate write block, MCP annotations and the stdio proxy (via /tools). */
 export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "create_group_text",
+  "send_group_text",
   "create_prospect",
   "create_contact",
   "update_contact",
@@ -3331,6 +3334,8 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
 /** Writes that reach someone outside OFG (SMS / WhatsApp / email). MCP clients
  *  must ask a human before these run — the model typing CONFIRM is not enough. */
 export const ADMIN_AI_SEND_TOOLS: ReadonlySet<string> = new Set([
+  "create_group_text",
+  "send_group_text",
   "send_contact_sms",
   "send_contact_whatsapp",
   "send_contact_email",
@@ -5714,6 +5719,52 @@ export const ADMIN_AI_TOOLS: Array<{
         confirm_phrase: { type: "string" },
       },
       required: ["company_id", "standalone"],
+    },
+  },
+  {
+    name: "list_group_texts",
+    description:
+      "Group texts (group MMS, 3+ people incl. our line) on the OFG lines this admin can see: name, line, members (name/phone, opted-out, removed), unread, last message. Also the lines where group texting is on (ofg_number_id for create_group_text). Pass group_id to read that group's recent messages. Read-only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        group_id: { type: "integer", description: "Read this group's messages" },
+        search: { type: "string", description: "Group name, text or part of a phone number" },
+        status: { type: "string", enum: ["open", "closed"] },
+      },
+    },
+  },
+  {
+    name: "create_group_text",
+    description:
+      "Start a group text from an OFG line (ofg_number_id from list_group_texts lines) with 2–9 US/Canada mobile numbers and a first message (everyone sees every number and every reply). members_know_each_other MUST be true and only after the staff member confirmed it. Blocked if any number texted STOP. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        ofg_number_id: { type: "integer" },
+        phones: { type: "array", items: { type: "string" } },
+        name: { type: "string", description: "Optional group name (only staff see it)" },
+        body: { type: "string" },
+        members_know_each_other: { type: "boolean" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["ofg_number_id", "phones", "body", "members_know_each_other"],
+    },
+  },
+  {
+    name: "send_group_text",
+    description:
+      "Send a text to every member of a group (group_id from list_group_texts). Blocked if a member texted STOP. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        group_id: { type: "integer" },
+        body: { type: "string" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["group_id", "body"],
     },
   },
   {
@@ -19827,6 +19878,48 @@ async function executeAdminAiTool(
       return coreResult(await attachPrintedQrCore(qrId, sessionArg, ctx.adminId));
     }
 
+    if (name === "list_group_texts") {
+      if (args.group_id) {
+        const d = await getGroupTextCore(ctx.adminId, Number(args.group_id));
+        if (d.status !== 200) return coreResult(d);
+        const body = d.body as GroupTextDetail;
+        return { ok: true, data: { group: body.group, messages: body.messages.slice(-40) } };
+      }
+      return coreResult(await listGroupTextsCore(ctx.adminId, { status: args.status ? String(args.status) : undefined, search: args.search ? String(args.search).slice(0, 100) : undefined }));
+    }
+    if (name === "create_group_text") {
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) {
+        const chk = await checkCreateGroupText(ctx.adminId, args);
+        if ("error" in chk) return { ok: false, error: "invalid_args", message: chk.error };
+        return {
+          ok: true,
+          dry_run: true,
+          preview: { action: "start group text", from_line: chk.line.e164, members: chk.phones, first_message: chk.body,
+            note: "Everyone in the group sees every number and every reply." },
+          message: (confirmed as { message?: string }).message,
+        };
+      }
+      return coreResult(await createGroupTextCore(ctx.adminId, args));
+    }
+    if (name === "send_group_text") {
+      const gid = Number(args.group_id) || 0;
+      if (!gid) return { ok: false, error: "invalid_args", message: "group_id is required (see list_group_texts)" };
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) {
+        const d = await getGroupTextCore(ctx.adminId, gid);
+        if (d.status !== 200) return coreResult(d);
+        const g = (d.body as GroupTextDetail).group;
+        return {
+          ok: true,
+          dry_run: true,
+          preview: { action: `text group "${g.name}"`, recipients: g.members.filter((m) => !m.removed).map((m) => m.display_name || m.phone_e164), body: String(args.body || "") },
+          message: (confirmed as { message?: string }).message,
+        };
+      }
+      return coreResult(await sendGroupTextCore(ctx.adminId, gid, { body: String(args.body || "") }));
+    }
+
     if (name === "list_booking_calendars") {
       const out = await loadBookingCalendarsCore();
       if (out.status !== 200) return coreResult(out);
@@ -27574,6 +27667,7 @@ async function executeAdminAiTool(
       const channel = String(args.channel || "all");
       const where = [
         "m.direction = 'inbound'",
+        "COALESCE(c.is_group, 0) = 0", // group texts: list_group_texts
         "m.created_at >= NOW() - INTERVAL ? HOUR",
       ];
       const params: any[] = [sinceHours];
@@ -27662,6 +27756,7 @@ async function executeAdminAiTool(
       if (channel !== "email" && kind !== "staff_email") {
         const where = [
           "m.direction = 'outbound'",
+          "COALESCE(c.is_group, 0) = 0", // group texts: list_group_texts
           "m.created_at >= NOW() - INTERVAL ? HOUR",
         ];
         const params: any[] = [sinceHours];
@@ -42890,7 +42985,7 @@ async function gatherMorningDigestSnapshot(
             c.first_name, c.last_name
      FROM conversations cv
      LEFT JOIN clients c ON c.id = cv.client_id
-     WHERE cv.assigned_admin_id = ?
+     WHERE cv.assigned_admin_id = ? AND COALESCE(cv.is_group, 0) = 0
        AND cv.status IN ('open', 'snoozed')
      ORDER BY cv.unread_count DESC, cv.last_message_at DESC
      LIMIT 10`,
@@ -51160,6 +51255,10 @@ async function tryProcessInboundAiSms(opts: {
   const fromE164 = String(opts.toE164 || "").trim(); // OFG line (we send From here)
   const toPeer = String(opts.fromE164 || "").trim(); // client phone
   if (!fromE164 || !toPeer) return { tookOver: false, mode: "skip" };
+  // Someone in an open group text on this line: a private AI 1:1 reply would confuse them.
+  if ((await groupTextInboundGuard(toPeer, fromE164, opts.inboundBody)).inActiveGroup) {
+    return { tookOver: false, mode: "skip" };
+  }
 
   const isUnknown = opts.unknownContactId != null && opts.unknownContactId > 0;
 
@@ -53371,7 +53470,7 @@ async function collectInboundReplies(ctx: ProdCtx, spanishOnly: boolean): Promis
      FROM conversation_messages m
      JOIN conversations c ON c.id = m.conversation_id
      LEFT JOIN clients cl ON cl.id = c.client_id
-     WHERE (c.assigned_admin_id = ? OR cl.assigned_admin_id = ?)
+     WHERE (c.assigned_admin_id = ? OR cl.assigned_admin_id = ?) AND COALESCE(c.is_group, 0) = 0
        ${spanishOnly ? "AND cl.preferred_language = 'es'" : ""}
        AND m.direction IN ('inbound','outbound')
        AND m.created_at >= ? AND m.created_at < ?
@@ -53949,7 +54048,7 @@ async function buildDashboardCommandCenter(opts: { adminId: number; mine: boolea
   };
   const [conv, docs, analyses, overdue, rounds, tickets, pendingPay, approvals] = await Promise.all([
     one(
-      `SELECT COUNT(*) FROM conversations WHERE status = 'open' AND unread_count > 0${mine ? " AND assigned_admin_id = ?" : ""}`,
+      `SELECT COUNT(*) FROM conversations WHERE status = 'open' AND unread_count > 0 AND COALESCE(is_group, 0) = 0${mine ? " AND assigned_admin_id = ?" : ""}`,
       mine ? [adminId] : [],
     ),
     one(`SELECT COUNT(*) FROM client_documents d JOIN clients c ON c.id = d.client_id WHERE d.review_status = 'pending'${cMine}`, p()),
@@ -54615,6 +54714,1214 @@ function mapCrmContactRow(r: RowDataPacket) {
 }
 
 /** After invalid ABLY_API_KEY, skip Rest init (one log per process, no retry spam). */
+// ============================================================================
+// GROUP TEXTING — Twilio Conversations group MMS on staff-assigned OFG lines (Dec 20, 2026)
+// 1:1 texts keep using Programmable Messaging + /api/webhooks/twilio/sms (unchanged).
+// Groups live in their own Twilio Conversations Service ("OFG Group Texting") so other
+// products on the same Twilio account are never touched. Every Twilio call goes through
+// `groupTwilio` (swapped in tests). Webhook events are stored once (idempotency key) and a
+// periodic reconcile re-syncs from Twilio, so a missed/retried webhook never loses a message.
+// ============================================================================
+
+const GROUP_TEXTING_SERVICE_NAME = "OFG Group Texting";
+const GROUP_TEXTING_SERVICE_KEY = "group_texting_conversation_service_sid";
+const GROUP_TEXTING_MSVC_KEY = "group_texting_messaging_service_sid";
+const GROUP_TEXTING_RECONCILE_KEY = "group_texting_last_reconcile_at";
+/** Twilio: group MMS on +1 long codes, max 10 participants (our line included). */
+export const GROUP_TEXT_MAX_MEMBERS = 9;
+export const GROUP_TEXT_MIN_MEMBERS = 2;
+const GROUP_TEXT_WEBHOOK_FILTERS = [
+  "onMessageAdded",
+  "onConversationAdded",
+  "onConversationStateUpdated",
+  "onConversationRemoved",
+  "onParticipantAdded",
+  "onParticipantRemoved",
+];
+/** A 1:1 inbound copy of a group message (if Twilio also hits the SMS webhook) is matched within this window. */
+const GROUP_DUPLICATE_WINDOW_SEC = 180;
+
+export type GroupTwilioParticipant = {
+  sid: string;
+  identity: string | null;
+  address: string | null;
+  proxyAddress: string | null;
+  projectedAddress: string | null;
+};
+export type GroupTwilioMessage = {
+  sid: string;
+  author: string;
+  body: string | null;
+  media: Array<{ sid: string; content_type: string; filename?: string | null }>;
+  dateCreated: Date;
+};
+export type GroupTwilioConversation = {
+  sid: string;
+  chatServiceSid: string;
+  friendlyName: string | null;
+  state: string;
+  messagingServiceSid: string | null;
+};
+
+/** Thin adapter over the Twilio SDK — the only place group texting talks to Twilio. */
+export interface GroupTwilioAdapter {
+  ensureService(webhookUrl: string): Promise<string>;
+  findMessagingServiceForNumber(e164: string): Promise<string | null>;
+  numberInAccount(e164: string): Promise<{ mms: boolean } | null>;
+  enableAddress(e164: string, serviceSid: string, webhookUrl: string): Promise<string>;
+  disableAddress(addressSid: string): Promise<void>;
+  createGroup(serviceSid: string, opts: { name: string; messagingServiceSid: string | null; line: string; phones: string[] }): Promise<string>;
+  fetchConversation(serviceSid: string, sid: string): Promise<GroupTwilioConversation | null>;
+  listParticipants(serviceSid: string, sid: string): Promise<GroupTwilioParticipant[]>;
+  listMessages(serviceSid: string, sid: string, limit: number): Promise<GroupTwilioMessage[]>;
+  listRecentConversations(serviceSid: string, limit: number): Promise<GroupTwilioConversation[]>;
+  addParticipant(serviceSid: string, sid: string, phone: string): Promise<string>;
+  removeParticipant(serviceSid: string, sid: string, participantSid: string): Promise<void>;
+  sendMessage(serviceSid: string, sid: string, opts: { author: string; body: string; mediaSid?: string | null }): Promise<string>;
+  uploadMedia(serviceSid: string, buffer: Buffer, contentType: string, filename: string): Promise<string>;
+  mediaTempUrl(serviceSid: string, mediaSid: string): Promise<string | null>;
+  deleteConversation(serviceSid: string, sid: string): Promise<void>;
+  setMessagingService(serviceSid: string, sid: string, messagingServiceSid: string): Promise<void>;
+}
+
+function twilioRequired() {
+  if (!twilioClient) throw new Error("Twilio is not configured");
+  return twilioClient;
+}
+function twilioBasicAuth(): string {
+  const sid = String(process.env.TWILIO_ACCOUNT_SID || "");
+  const tok = String(process.env.TWILIO_AUTH_TOKEN || "");
+  return `Basic ${Buffer.from(`${sid}:${tok}`).toString("base64")}`;
+}
+const mapGroupParticipant = (p: any): GroupTwilioParticipant => {
+  const mb = (p?.messagingBinding || {}) as Record<string, unknown>;
+  const pick = (k: string) => (mb[k] != null && String(mb[k]).trim() ? String(mb[k]).trim() : null);
+  return {
+    sid: String(p.sid),
+    identity: p.identity ? String(p.identity) : null,
+    address: pick("address"),
+    proxyAddress: pick("proxy_address"),
+    projectedAddress: pick("projected_address"),
+  };
+};
+
+const realGroupTwilio: GroupTwilioAdapter = {
+  async ensureService(webhookUrl) {
+    const c = twilioRequired();
+    const list = await c.conversations.v1.services.list({ limit: 50 });
+    let svc = list.find((s) => s.friendlyName === GROUP_TEXTING_SERVICE_NAME);
+    if (!svc) svc = await c.conversations.v1.services.create({ friendlyName: GROUP_TEXTING_SERVICE_NAME });
+    await c.conversations.v1
+      .services(svc.sid)
+      .configuration.webhooks()
+      .update({ postWebhookUrl: webhookUrl, method: "POST", filters: GROUP_TEXT_WEBHOOK_FILTERS });
+    return svc.sid;
+  },
+  async findMessagingServiceForNumber(e164) {
+    const c = twilioRequired();
+    const services = await c.messaging.v1.services.list({ limit: 50 });
+    for (const s of services) {
+      const nums = await c.messaging.v1.services(s.sid).phoneNumbers.list({ limit: 400 });
+      if (nums.some((n) => n.phoneNumber === e164)) return s.sid;
+    }
+    return null;
+  },
+  async numberInAccount(e164) {
+    const c = twilioRequired();
+    const nums = await c.incomingPhoneNumbers.list({ phoneNumber: e164, limit: 5 });
+    const n = nums[0];
+    return n ? { mms: Boolean((n.capabilities as any)?.mms) } : null;
+  },
+  async enableAddress(e164, serviceSid, webhookUrl) {
+    const c = twilioRequired();
+    const existing = await c.conversations.v1.addressConfigurations.list({ type: "sms", limit: 200 });
+    const found = existing.find((a) => a.address === e164);
+    const opts: Record<string, unknown> = {
+      "autoCreation.enabled": true,
+      "autoCreation.type": "webhook",
+      "autoCreation.conversationServiceSid": serviceSid,
+      "autoCreation.webhookUrl": webhookUrl,
+      "autoCreation.webhookMethod": "POST",
+      "autoCreation.webhookFilters": GROUP_TEXT_WEBHOOK_FILTERS,
+    };
+    if (found) {
+      await c.conversations.v1.addressConfigurations(found.sid).update(opts as any);
+      return found.sid;
+    }
+    const created = await c.conversations.v1.addressConfigurations.create({
+      type: "sms",
+      address: e164,
+      friendlyName: `OFG group texting ${e164}`,
+      ...(opts as any),
+    });
+    return created.sid;
+  },
+  async disableAddress(addressSid) {
+    await twilioRequired().conversations.v1.addressConfigurations(addressSid).remove();
+  },
+  async createGroup(serviceSid, opts) {
+    const participant = [
+      ...opts.phones.map((p) => JSON.stringify({ messaging_binding: { address: p } })),
+      JSON.stringify({ messaging_binding: { projected_address: opts.line } }),
+    ];
+    const conv = await twilioRequired().conversations.v1.services(serviceSid).conversationWithParticipants.create({
+      friendlyName: opts.name.slice(0, 256),
+      participant,
+      ...(opts.messagingServiceSid ? { messagingServiceSid: opts.messagingServiceSid } : {}),
+    });
+    return conv.sid;
+  },
+  async fetchConversation(serviceSid, sid) {
+    try {
+      const v = await twilioRequired().conversations.v1.services(serviceSid).conversations(sid).fetch();
+      return {
+        sid: v.sid,
+        chatServiceSid: v.chatServiceSid,
+        friendlyName: v.friendlyName || null,
+        state: String(v.state || ""),
+        messagingServiceSid: v.messagingServiceSid || null,
+      };
+    } catch (e: any) {
+      if (Number(e?.status) === 404) return null;
+      throw e;
+    }
+  },
+  async listParticipants(serviceSid, sid) {
+    const ps = await twilioRequired().conversations.v1.services(serviceSid).conversations(sid).participants.list({ limit: 50 });
+    return ps.map(mapGroupParticipant);
+  },
+  async listMessages(serviceSid, sid, limit) {
+    const ms = await twilioRequired()
+      .conversations.v1.services(serviceSid)
+      .conversations(sid)
+      .messages.list({ order: "desc", limit });
+    return ms.map((m) => ({
+      sid: m.sid,
+      author: String(m.author || ""),
+      body: m.body ?? null,
+      media: Array.isArray(m.media) ? (m.media as any[]).map((x) => ({ sid: String(x.sid), content_type: String(x.content_type || ""), filename: x.filename ?? null })) : [],
+      dateCreated: m.dateCreated,
+    }));
+  },
+  async listRecentConversations(serviceSid, limit) {
+    const cs = await twilioRequired().conversations.v1.services(serviceSid).conversations.list({ limit });
+    return cs.map((v) => ({
+      sid: v.sid,
+      chatServiceSid: v.chatServiceSid,
+      friendlyName: v.friendlyName || null,
+      state: String(v.state || ""),
+      messagingServiceSid: v.messagingServiceSid || null,
+    }));
+  },
+  async addParticipant(serviceSid, sid, phone) {
+    const p = await twilioRequired()
+      .conversations.v1.services(serviceSid)
+      .conversations(sid)
+      .participants.create({ "messagingBinding.address": phone });
+    return p.sid;
+  },
+  async removeParticipant(serviceSid, sid, participantSid) {
+    await twilioRequired().conversations.v1.services(serviceSid).conversations(sid).participants(participantSid).remove();
+  },
+  async sendMessage(serviceSid, sid, opts) {
+    const m = await twilioRequired()
+      .conversations.v1.services(serviceSid)
+      .conversations(sid)
+      .messages.create({ author: opts.author, body: opts.body || undefined, ...(opts.mediaSid ? { mediaSid: opts.mediaSid } : {}) });
+    return m.sid;
+  },
+  async uploadMedia(serviceSid, buffer, contentType, filename) {
+    const r = await fetch(`https://mcs.us1.twilio.com/v1/Services/${serviceSid}/Media`, {
+      method: "POST",
+      headers: { Authorization: twilioBasicAuth(), "Content-Type": contentType, "X-Twilio-Filename": filename },
+      body: new Uint8Array(buffer),
+    });
+    if (!r.ok) throw new Error(`Media upload failed (${r.status})`);
+    const j = (await r.json()) as { sid?: string };
+    if (!j.sid) throw new Error("Media upload returned no SID");
+    return j.sid;
+  },
+  async mediaTempUrl(serviceSid, mediaSid) {
+    const r = await fetch(`https://mcs.us1.twilio.com/v1/Services/${serviceSid}/Media/${mediaSid}`, {
+      headers: { Authorization: twilioBasicAuth() },
+    });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { links?: { content_direct_temporary?: string } };
+    return j.links?.content_direct_temporary || null;
+  },
+  async deleteConversation(serviceSid, sid) {
+    await twilioRequired().conversations.v1.services(serviceSid).conversations(sid).remove();
+  },
+  async setMessagingService(serviceSid, sid, messagingServiceSid) {
+    await twilioRequired().conversations.v1.services(serviceSid).conversations(sid).update({ messagingServiceSid });
+  },
+};
+
+let groupTwilio: GroupTwilioAdapter = realGroupTwilio;
+let groupTextServiceOverride: string | null = null;
+/** Tests only: swap the Twilio adapter + service SID (no real Twilio calls, no system_settings writes). */
+export function __setGroupTwilioForTests(adapter: GroupTwilioAdapter | null, serviceSid: string | null = null) {
+  if (process.env.VITEST !== "true") return;
+  groupTwilio = adapter ?? realGroupTwilio;
+  groupTextServiceOverride = adapter ? serviceSid : null;
+}
+
+// ── Pure helpers (unit-tested) ────────────────────────────────────────────────
+
+/** US/Canada mobile numbers only (+1 long codes): returns E.164 or null. */
+export function groupTextPhoneE164(raw: string): string | null {
+  const d = String(raw || "").replace(/\D/g, "");
+  const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
+  if (ten.length !== 10) return null;
+  if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(ten)) return null; // NANP area + exchange can't start with 0/1
+  if (/^8(00|33|44|55|66|77|88)/.test(ten)) return null; // toll-free can't join group MMS
+  return `+1${ten}`;
+}
+
+/** Normalizes the people to add: dedupes, drops our own lines, reports invalid ones. */
+export function normalizeGroupPhones(raw: unknown, ownLines: string[]): { phones: string[]; invalid: string[]; ownLine: string[] } {
+  const list = Array.isArray(raw) ? raw : String(raw || "").split(/[\n,;]+/);
+  const own = new Set(ownLines.map((x) => groupTextPhoneE164(x)).filter(Boolean) as string[]);
+  const phones: string[] = [];
+  const invalid: string[] = [];
+  const ownLine: string[] = [];
+  for (const item of list) {
+    const s = String(item ?? "").trim();
+    if (!s) continue;
+    const e = groupTextPhoneE164(s);
+    if (!e) invalid.push(s);
+    else if (own.has(e)) ownLine.push(s);
+    else if (!phones.includes(e)) phones.push(e);
+  }
+  return { phones, invalid, ownLine };
+}
+
+/** Splits Twilio participants into our OFG line and the outside phones. */
+export function classifyGroupParticipants(
+  participants: GroupTwilioParticipant[],
+  ofgLines: string[],
+): { line: string | null; externals: Array<{ phone: string; participantSid: string }> } {
+  const lines = new Set(ofgLines.map((x) => groupTextPhoneE164(x) || x));
+  let line: string | null = null;
+  const externals: Array<{ phone: string; participantSid: string }> = [];
+  for (const p of participants) {
+    for (const a of [p.projectedAddress, p.proxyAddress]) {
+      const e = a ? groupTextPhoneE164(a) || a : null;
+      if (e && lines.has(e)) line = line || e;
+    }
+    const addr = p.address ? groupTextPhoneE164(p.address) || p.address : null;
+    if (!addr) continue;
+    if (lines.has(addr)) {
+      line = line || addr;
+      continue;
+    }
+    if (!externals.some((x) => x.phone === addr)) externals.push({ phone: addr, participantSid: p.sid });
+  }
+  return { line, externals };
+}
+
+/**
+ * A group started (or changed) on the phone side gets a new Twilio conversation when its
+ * member set changes. Link it to the earlier group when they clearly are the same people:
+ * at least 2 shared phones, or 1 shared phone when either group is just 2 people.
+ */
+export function groupTextsShouldLink(previous: string[], next: string[]): boolean {
+  const prev = new Set(previous);
+  const shared = next.filter((p) => prev.has(p)).length;
+  if (shared >= 2) return true;
+  return shared >= 1 && (previous.length <= 2 || next.length <= 2) && Math.abs(previous.length - next.length) <= 1;
+}
+
+export function groupTextIsStop(body: string | null | undefined): boolean {
+  return /^(STOP|STOPALL|UNSUBSCRIBE|END|QUIT|CANCELAR|BAJA)$/i.test(String(body || "").trim());
+}
+
+/** Idempotency key for one Twilio Conversations webhook delivery. */
+export function groupTextEventKey(b: Record<string, unknown>): string {
+  const pick = (k: string) => String(b[k] ?? "").trim();
+  return [pick("EventType"), pick("ConversationSid"), pick("MessageSid"), pick("ParticipantSid"), pick("StateTo")]
+    .join("|")
+    .slice(0, 191);
+}
+
+// ── Settings / lines ──────────────────────────────────────────────────────────
+
+function groupTextWebhookUrl(): string {
+  return `${String(process.env.PUBLIC_APP_URL || APP_URL || "https://www.ofgllc.com").replace(/\/$/, "")}/api/webhooks/twilio/conversations`;
+}
+
+async function writeSystemSettingValue(key: string, value: string, description: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO system_settings (setting_key, setting_value, description) VALUES (?, ?, ?)
+     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+    [key, value, description],
+  );
+}
+
+async function groupTextingServiceSid(): Promise<string | null> {
+  if (groupTextServiceOverride) return groupTextServiceOverride;
+  const v = await readSystemSetting(GROUP_TEXTING_SERVICE_KEY);
+  return v && v.trim() ? v.trim() : null;
+}
+
+/** Every OFG line in the platform with whether it can run groups (and why not). */
+async function loadGroupTextingLines(): Promise<GroupTextingLine[]> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT p.id, p.e164, p.friendly_name, p.is_active, p.assigned_admin_id, p.twilio_sid, p.capabilities_json,
+            p.group_texting_enabled, a.first_name, a.last_name, a.status AS admin_status, a.role AS admin_role
+     FROM admin_phone_numbers p LEFT JOIN admins a ON a.id = p.assigned_admin_id
+     ORDER BY p.id ASC`,
+  );
+  return rows.map((r) => {
+    let caps: Record<string, unknown> = {};
+    try {
+      caps = typeof r.capabilities_json === "string" ? JSON.parse(r.capabilities_json) : r.capabilities_json || {};
+    } catch {
+      caps = {};
+    }
+    let blocked: GroupTextingLine["blocked_reason"] = null;
+    if (!Number(r.is_active)) blocked = "inactive";
+    else if (!r.assigned_admin_id || String(r.admin_status) !== "active" || ["affiliate", "underwriter"].includes(String(r.admin_role)))
+      blocked = "not_assigned";
+    else if (!r.twilio_sid) blocked = "not_in_twilio";
+    else if (!groupTextPhoneE164(String(r.e164))) blocked = "not_us_long_code";
+    else if (caps.mms !== true) blocked = "no_mms";
+    return {
+      id: Number(r.id),
+      e164: String(r.e164),
+      friendly_name: r.friendly_name != null ? String(r.friendly_name) : null,
+      owner_admin_id: r.assigned_admin_id != null ? Number(r.assigned_admin_id) : null,
+      owner_name: r.first_name ? `${r.first_name} ${r.last_name || ""}`.trim() : null,
+      enabled: Boolean(r.group_texting_enabled),
+      eligible: blocked == null,
+      blocked_reason: blocked,
+    };
+  });
+}
+
+/** Turn group texting on/off for one staff-assigned line (Twilio address configuration). */
+async function setGroupTextingLineCore(
+  numberId: number,
+  enabled: boolean,
+  adminId: number | null,
+): Promise<{ status: number; body: any }> {
+  try {
+    const lines = await loadGroupTextingLines();
+    const line = lines.find((l) => l.id === numberId);
+    if (!line) return { status: 404, body: { error: "Number not found" } };
+    if (enabled && !line.eligible) {
+      return { status: 400, body: { error: `This number can't run group texts (${line.blocked_reason})`, code: line.blocked_reason } };
+    }
+    const [[row]] = await pool.query<RowDataPacket[]>(`SELECT group_texting_address_sid FROM admin_phone_numbers WHERE id = ?`, [numberId]);
+    if (enabled) {
+      const inAccount = await groupTwilio.numberInAccount(line.e164);
+      if (!inAccount) return { status: 400, body: { error: "This number is not in the OFG Twilio account", code: "not_in_twilio" } };
+      if (!inAccount.mms) return { status: 400, body: { error: "MMS is off for this number in Twilio", code: "no_mms" } };
+      const msvc = await groupTwilio.findMessagingServiceForNumber(line.e164);
+      if (!msvc) {
+        return { status: 400, body: { error: "This number is not in a registered (A2P) messaging service, so carriers may block group texts", code: "no_a2p" } };
+      }
+      const serviceSid = await groupTwilio.ensureService(groupTextWebhookUrl());
+      await writeSystemSettingValue(GROUP_TEXTING_SERVICE_KEY, serviceSid, "Twilio Conversations service for OFG group texting");
+      await writeSystemSettingValue(GROUP_TEXTING_MSVC_KEY, msvc, "A2P messaging service group texts are sent through");
+      const addressSid = await groupTwilio.enableAddress(line.e164, serviceSid, groupTextWebhookUrl());
+      await pool.query(`UPDATE admin_phone_numbers SET group_texting_enabled = 1, group_texting_address_sid = ? WHERE id = ?`, [addressSid, numberId]);
+    } else {
+      if (row?.group_texting_address_sid) {
+        await groupTwilio.disableAddress(String(row.group_texting_address_sid)).catch((e: any) => {
+          if (Number(e?.status) !== 404) throw e;
+        });
+      }
+      await pool.query(`UPDATE admin_phone_numbers SET group_texting_enabled = 0, group_texting_address_sid = NULL WHERE id = ?`, [numberId]);
+    }
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, ?, 'admin_phone_number', ?, ?, 'success')`,
+      [adminId, enabled ? "group_texting.enabled" : "group_texting.disabled", numberId, JSON.stringify({ e164: line.e164 })],
+    );
+    return { status: 200, body: { lines: await loadGroupTextingLines() } };
+  } catch (err: any) {
+    console.error("[group-texting:line]", err?.message ?? err);
+    return { status: 502, body: { error: `Twilio refused the change: ${String(err?.message || err).slice(0, 200)}` } };
+  }
+}
+
+// ── Visibility (same rules as 1:1 threads) ───────────────────────────────────
+
+async function groupTextScopeSql(adminId: number): Promise<{ sql: string; params: unknown[] }> {
+  if (reportReleaseManagerIds().includes(adminId)) return { sql: "1=1", params: [] };
+  const ofgIds = await adminAssignedPhoneNumberIds(adminId);
+  return adminClientConversationScopeSql("cv", adminId, ofgIds);
+}
+
+async function adminCanAccessGroup(adminId: number, conversationId: number): Promise<RowDataPacket | null> {
+  const scope = await groupTextScopeSql(adminId);
+  const [[row]] = await pool.query<RowDataPacket[]>(
+    `SELECT cv.*, p.e164 AS line_e164, p.group_texting_enabled
+     FROM conversations cv LEFT JOIN admin_phone_numbers p ON p.id = cv.ofg_number_id
+     WHERE cv.id = ? AND cv.is_group = 1 AND ${scope.sql} LIMIT 1`,
+    [conversationId, ...scope.params],
+  );
+  return row ?? null;
+}
+
+// ── Members / matching ────────────────────────────────────────────────────────
+
+async function groupMemberIdentity(phone: string): Promise<{ client_id: number | null; contact_id: number | null; unknown_contact_id: number | null }> {
+  const clientId = await findClientIdByPhone(phone);
+  if (clientId) return { client_id: clientId, contact_id: null, unknown_contact_id: null };
+  const contactId = await findContactIdByPhone(phone);
+  if (contactId) return { client_id: null, contact_id: contactId, unknown_contact_id: null };
+  const [[u]] = await pool.query<RowDataPacket[]>(
+    `SELECT id FROM conversation_unknown_contacts WHERE phone_e164 = ? AND status = 'open' LIMIT 1`,
+    [phone],
+  );
+  return { client_id: null, contact_id: null, unknown_contact_id: u ? Number(u.id) : null };
+}
+
+async function upsertGroupMembers(
+  conversationId: number,
+  externals: Array<{ phone: string; participantSid: string }>,
+): Promise<void> {
+  const [cur] = await pool.query<RowDataPacket[]>(
+    `SELECT id, phone_e164, removed_at FROM conversation_group_members WHERE conversation_id = ?`,
+    [conversationId],
+  );
+  const live = new Set(externals.map((e) => e.phone));
+  for (const e of externals) {
+    const existing = cur.find((m) => String(m.phone_e164) === e.phone);
+    if (existing) {
+      await pool.query(
+        `UPDATE conversation_group_members SET twilio_participant_sid = ?, removed_at = NULL, removed_reason = NULL WHERE id = ?`,
+        [e.participantSid, existing.id],
+      );
+    } else {
+      const who = await groupMemberIdentity(e.phone);
+      await pool.query(
+        `INSERT INTO conversation_group_members (conversation_id, phone_e164, client_id, contact_id, unknown_contact_id, twilio_participant_sid)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE twilio_participant_sid = VALUES(twilio_participant_sid), removed_at = NULL, removed_reason = NULL`,
+        [conversationId, e.phone, who.client_id, who.contact_id, who.unknown_contact_id, e.participantSid],
+      );
+    }
+  }
+  for (const m of cur) {
+    if (!live.has(String(m.phone_e164)) && !m.removed_at) {
+      await pool.query(
+        `UPDATE conversation_group_members SET removed_at = NOW(), removed_reason = COALESCE(removed_reason, 'sync') WHERE id = ?`,
+        [m.id],
+      );
+    }
+  }
+}
+
+async function activeGroupPhones(conversationId: number): Promise<string[]> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT phone_e164 FROM conversation_group_members WHERE conversation_id = ? AND removed_at IS NULL ORDER BY id ASC`,
+    [conversationId],
+  );
+  return rows.map((r) => String(r.phone_e164));
+}
+
+async function insertGroupSystemNote(conversationId: number, body: string, meta: Record<string, unknown>): Promise<void> {
+  await pool.query(
+    `INSERT INTO conversation_messages (conversation_id, direction, channel, body, metadata_json)
+     VALUES (?, 'system', 'sms', ?, ?)`,
+    [conversationId, body.slice(0, 1000), JSON.stringify({ group_event: true, ...meta })],
+  );
+}
+
+function defaultGroupName(phones: string[], names: Map<string, string>): string {
+  const labels = phones.map((p) => names.get(p) || prettyUsPhone(p));
+  return labels.slice(0, 3).join(", ") + (labels.length > 3 ? ` +${labels.length - 3}` : "");
+}
+
+async function groupMemberNames(phones: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const p of phones) {
+    const who = await groupMemberIdentity(p);
+    if (who.client_id) {
+      const [[c]] = await pool.query<RowDataPacket[]>(`SELECT first_name, last_name FROM clients WHERE id = ?`, [who.client_id]);
+      if (c) out.set(p, `${c.first_name} ${c.last_name || ""}`.trim());
+    } else if (who.contact_id) {
+      const [[c]] = await pool.query<RowDataPacket[]>(`SELECT first_name, last_name FROM contacts WHERE id = ?`, [who.contact_id]);
+      if (c) out.set(p, `${c.first_name || ""} ${c.last_name || ""}`.trim());
+    }
+  }
+  return out;
+}
+
+/**
+ * Source of truth = Twilio. Re-reads one Twilio conversation and mirrors it locally.
+ * Returns the local conversation id, or null when it is not an OFG group (1:1 autocreated
+ * by Twilio on an enabled line → deleted there; the 1:1 SMS webhook already handled it).
+ */
+async function syncGroupConversation(
+  twilioSid: string,
+  origin: "staff" | "phone",
+  opts: { mayRelease1to1?: boolean } = {},
+): Promise<{ conversationId: number | null; created: boolean; note?: string }> {
+  const serviceSid = await groupTextingServiceSid();
+  if (!serviceSid) return { conversationId: null, created: false, note: "service_not_configured" };
+  const conv = await groupTwilio.fetchConversation(serviceSid, twilioSid);
+  const [[local]] = await pool.query<RowDataPacket[]>(
+    `SELECT id, ofg_number_id, status FROM conversations WHERE twilio_conversation_sid = ? LIMIT 1`,
+    [twilioSid],
+  );
+  if (!conv) {
+    if (local) {
+      await pool.query(`UPDATE conversations SET status = 'closed' WHERE id = ?`, [local.id]);
+      return { conversationId: Number(local.id), created: false, note: "removed_in_twilio" };
+    }
+    return { conversationId: null, created: false, note: "not_found" };
+  }
+  const [lineRows] = await pool.query<RowDataPacket[]>(
+    `SELECT p.id, p.e164, p.assigned_admin_id, p.group_texting_enabled FROM admin_phone_numbers p WHERE p.is_active = 1`,
+  );
+  const participants = await groupTwilio.listParticipants(serviceSid, twilioSid);
+  const { line, externals } = classifyGroupParticipants(participants, lineRows.map((r) => String(r.e164)));
+  const lineRow = lineRows.find((r) => (groupTextPhoneE164(String(r.e164)) || String(r.e164)) === line);
+
+  if (!local) {
+    if (externals.length < GROUP_TEXT_MIN_MEMBERS) {
+      // Twilio autocreates for every unmatched inbound on an enabled line — 1:1 stays on
+      // Programmable Messaging, so release that binding. Only when a message proves the
+      // participant list is complete (early events can arrive before members are attached).
+      if (opts.mayRelease1to1 && externals.length === 1) {
+        await groupTwilio.deleteConversation(serviceSid, twilioSid).catch((e: any) => console.warn("[group-texting:drop-1to1]", e?.message ?? e));
+        return { conversationId: null, created: false, note: "one_to_one_released" };
+      }
+      return { conversationId: null, created: false, note: "not_a_group_yet" };
+    }
+    if (!lineRow) return { conversationId: null, created: false, note: "no_ofg_line" };
+  }
+
+  const msvc = await readSystemSetting(GROUP_TEXTING_MSVC_KEY);
+  if (msvc && conv.messagingServiceSid !== msvc) {
+    await groupTwilio.setMessagingService(serviceSid, twilioSid, msvc).catch((e: any) => console.warn("[group-texting:msvc]", e?.message ?? e));
+  }
+
+  let conversationId: number;
+  let created = false;
+  if (local) {
+    conversationId = Number(local.id);
+  } else {
+    const phones = externals.map((e) => e.phone);
+    const names = await groupMemberNames(phones);
+    const name = conv.friendlyName && !/^CH[0-9a-f]{32}$/i.test(conv.friendlyName) && !conv.friendlyName.startsWith("+")
+      ? conv.friendlyName
+      : defaultGroupName(phones, names);
+    // Same people on this line in another group → link the threads (members changed on a phone).
+    const [candidates] = await pool.query<RowDataPacket[]>(
+      `SELECT cv.id FROM conversations cv
+       WHERE cv.is_group = 1 AND cv.ofg_number_id = ? AND cv.status NOT IN ('archived')
+       ORDER BY cv.last_message_at DESC LIMIT 30`,
+      [lineRow!.id],
+    );
+    let parentId: number | null = null;
+    for (const c of candidates) {
+      const [mem] = await pool.query<RowDataPacket[]>(
+        `SELECT phone_e164 FROM conversation_group_members WHERE conversation_id = ?`,
+        [c.id],
+      );
+      if (groupTextsShouldLink(mem.map((m) => String(m.phone_e164)), phones)) {
+        parentId = Number(c.id);
+        break;
+      }
+    }
+    try {
+      const [ins] = await pool.query<ResultSetHeader>(
+        `INSERT INTO conversations
+           (client_id, channel, status, assigned_admin_id, ofg_number_id, is_group, twilio_conversation_sid,
+            group_name, group_origin, group_parent_conversation_id, last_message_at)
+         VALUES (NULL, 'sms', 'open', ?, ?, 1, ?, ?, ?, ?, NOW())`,
+        [lineRow!.assigned_admin_id ?? null, lineRow!.id, twilioSid, name.slice(0, 200), origin, parentId],
+      );
+      conversationId = ins.insertId;
+      created = true;
+    } catch (e: any) {
+      if (String(e?.code) !== "ER_DUP_ENTRY") throw e;
+      // Two webhooks raced on the same new group: the other one inserted it.
+      const [[again]] = await pool.query<RowDataPacket[]>(`SELECT id FROM conversations WHERE twilio_conversation_sid = ? LIMIT 1`, [twilioSid]);
+      conversationId = Number(again.id);
+    }
+    if (created && parentId) {
+      await insertGroupSystemNote(conversationId, "Members changed on the phone side. This group continues an earlier one.", { continues_conversation_id: parentId });
+      await insertGroupSystemNote(parentId, "Members changed on the phone side. The group continues in a new thread.", { continued_in_conversation_id: conversationId });
+    }
+  }
+  if (externals.length) await upsertGroupMembers(conversationId, externals);
+  if (conv.state === "closed" && local && local.status !== "closed") {
+    await pool.query(`UPDATE conversations SET status = 'closed' WHERE id = ?`, [conversationId]);
+  }
+  return { conversationId, created };
+}
+
+async function storeGroupMediaFromTwilio(serviceSid: string, media: GroupTwilioMessage["media"]): Promise<{ url: string | null; type: string | null }> {
+  const first = media[0];
+  if (!first) return { url: null, type: null };
+  try {
+    const tmp = await groupTwilio.mediaTempUrl(serviceSid, first.sid);
+    if (!tmp) return { url: null, type: first.content_type || null };
+    const r = await fetch(tmp);
+    if (!r.ok) return { url: null, type: first.content_type || null };
+    const buffer = Buffer.from(await r.arrayBuffer());
+    if (!buffer.length || buffer.length > MMS_MAX_BYTES) return { url: null, type: first.content_type || null };
+    const stored = await persistMmsMedia({ buffer, contentType: first.content_type || "application/octet-stream", filename: `group-${Date.now()}` });
+    return { url: stored.publicUrl, type: first.content_type || null };
+  } catch (e: any) {
+    console.warn("[group-texting:media]", e?.message ?? e);
+    return { url: null, type: first.content_type || null };
+  }
+}
+
+/** Mirrors one Twilio group message locally (idempotent on the Twilio message SID). */
+async function ingestGroupMessage(
+  conversationId: number,
+  msg: GroupTwilioMessage,
+  opts: { notify: boolean },
+): Promise<"inserted" | "duplicate"> {
+  const [[dup]] = await pool.query<RowDataPacket[]>(
+    `SELECT id FROM conversation_messages WHERE provider_message_id = ? LIMIT 1`,
+    [msg.sid],
+  );
+  if (dup) return "duplicate";
+  const serviceSid = (await groupTextingServiceSid())!;
+  const [[cv]] = await pool.query<RowDataPacket[]>(
+    `SELECT cv.id, cv.ofg_number_id, cv.assigned_admin_id, cv.group_name, p.e164 AS line_e164
+     FROM conversations cv LEFT JOIN admin_phone_numbers p ON p.id = cv.ofg_number_id WHERE cv.id = ?`,
+    [conversationId],
+  );
+  const lineE164 = cv?.line_e164 ? String(cv.line_e164) : "";
+  const authorPhone = groupTextPhoneE164(msg.author);
+  const outbound = !authorPhone || authorPhone === (groupTextPhoneE164(lineE164) || lineE164);
+  if (outbound && (opts.notify || Date.now() - new Date(msg.dateCreated).getTime() < 120_000)) {
+    return "duplicate"; // our own send: sendGroupTextCore stores it (reconcile backfills if that ever failed)
+  }
+  const media = await storeGroupMediaFromTwilio(serviceSid, msg.media);
+  const body = msg.body ?? null;
+  const preview = (body || (media.type?.startsWith("image/") ? "[Image]" : media.url ? "[MMS]" : "")).slice(0, 200);
+  try {
+    await pool.query(
+      `INSERT INTO conversation_messages
+         (conversation_id, direction, channel, body, media_url, media_content_type, from_address, to_address,
+          provider_message_id, provider_status, metadata_json, created_at)
+       VALUES (?, ?, 'sms', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        conversationId,
+        outbound ? "outbound" : "inbound",
+        body,
+        media.url,
+        media.type,
+        outbound ? lineE164 : authorPhone,
+        outbound ? "group" : lineE164,
+        msg.sid,
+        outbound ? "sent" : "received",
+        JSON.stringify({ group: true, author: msg.author }),
+        msg.dateCreated,
+      ],
+    );
+  } catch (e: any) {
+    if (String(e?.code) === "ER_DUP_ENTRY") return "duplicate";
+    throw e;
+  }
+  await pool.query(
+    `UPDATE conversations SET last_message_at = GREATEST(COALESCE(last_message_at, '1970-01-01'), ?), last_message_preview = ?,
+       unread_count = unread_count + ?, status = IF(? = 1, 'open', status) WHERE id = ?`,
+    [msg.dateCreated, preview, outbound ? 0 : 1, outbound ? 0 : 1, conversationId],
+  );
+  if (outbound || !authorPhone) return "inserted";
+
+  // If Twilio also delivered this to the 1:1 SMS webhook, flag that copy (never delete client data).
+  await pool.query(
+    `UPDATE conversation_messages m JOIN conversations c ON c.id = m.conversation_id
+     SET m.metadata_json = JSON_SET(COALESCE(m.metadata_json, JSON_OBJECT()), '$.group_copy_of', ?)
+     WHERE c.is_group = 0 AND m.direction = 'inbound' AND m.from_address = ? AND m.to_address = ?
+       AND COALESCE(m.body,'') = COALESCE(?, '') AND m.created_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)`,
+    [conversationId, authorPhone, lineE164, body, GROUP_DUPLICATE_WINDOW_SEC],
+  );
+
+  const keyword = await recordSmsOptKeyword(authorPhone, String(body ?? ""));
+  if (keyword === "stop" || groupTextIsStop(body)) {
+    const [[m]] = await pool.query<RowDataPacket[]>(
+      `SELECT id, twilio_participant_sid FROM conversation_group_members WHERE conversation_id = ? AND phone_e164 = ? LIMIT 1`,
+      [conversationId, authorPhone],
+    );
+    const [[conv]] = await pool.query<RowDataPacket[]>(`SELECT twilio_conversation_sid FROM conversations WHERE id = ?`, [conversationId]);
+    if (m?.twilio_participant_sid && conv?.twilio_conversation_sid) {
+      await groupTwilio
+        .removeParticipant(serviceSid, String(conv.twilio_conversation_sid), String(m.twilio_participant_sid))
+        .catch((e: any) => console.warn("[group-texting:stop-remove]", e?.message ?? e));
+    }
+    if (m) await pool.query(`UPDATE conversation_group_members SET removed_at = NOW(), removed_reason = 'opt_out' WHERE id = ?`, [m.id]);
+    await insertGroupSystemNote(conversationId, `${prettyUsPhone(authorPhone)} texted STOP: opted out of all OFG texts and removed from this group.`, { opt_out: authorPhone });
+  }
+
+  if (opts.notify) {
+    const names = await groupMemberNames([authorPhone]);
+    const fromLabel = `${names.get(authorPhone) || prettyUsPhone(authorPhone)} · ${cv?.group_name || "Group"}`;
+    const notifyId = cv?.assigned_admin_id ? Number(cv.assigned_admin_id) : null;
+    if (notifyId) {
+      await notifyAdminInboundSms({
+        adminId: notifyId,
+        fromLabel,
+        preview,
+        linkUrl: `/admin/conversations?group=${conversationId}`,
+        providerMessageId: msg.sid,
+      }).catch((e: any) => console.warn("[group-texting:notify]", e?.message ?? e));
+    }
+    await publishConversationRealtime({
+      type: "group_message",
+      adminIds: notifyId ? [notifyId] : undefined,
+      payload: { group_conversation_id: conversationId },
+    }).catch(() => undefined);
+  }
+  return "inserted";
+}
+
+/** Processes one stored webhook event. Throws on transient failures (Twilio retries). */
+async function processGroupTextEvent(b: Record<string, unknown>): Promise<{ status: "processed" | "ignored"; note?: string }> {
+  const serviceSid = await groupTextingServiceSid();
+  const chatService = String(b.ChatServiceSid || "");
+  if (!serviceSid || (chatService && chatService !== serviceSid)) return { status: "ignored", note: "other_service" };
+  const sid = String(b.ConversationSid || "");
+  if (!sid) return { status: "ignored", note: "no_conversation" };
+  const type = String(b.EventType || "");
+
+  if (type === "onConversationRemoved") {
+    await pool.query(`UPDATE conversations SET status = 'closed' WHERE twilio_conversation_sid = ?`, [sid]);
+    return { status: "processed" };
+  }
+  const synced = await syncGroupConversation(sid, "phone", { mayRelease1to1: type === "onMessageAdded" });
+  if (!synced.conversationId) return { status: "ignored", note: synced.note };
+
+  if (type === "onMessageAdded") {
+    let media: GroupTwilioMessage["media"] = [];
+    try {
+      const raw = b.Media ? JSON.parse(String(b.Media)) : [];
+      media = Array.isArray(raw) ? raw.map((x: any) => ({ sid: String(x.Sid || x.sid), content_type: String(x.ContentType || x.content_type || ""), filename: x.Filename ?? x.filename ?? null })) : [];
+    } catch {
+      media = [];
+    }
+    const msg: GroupTwilioMessage = {
+      sid: String(b.MessageSid || ""),
+      author: String(b.Author || ""),
+      body: b.Body != null ? String(b.Body) : null,
+      media,
+      dateCreated: b.DateCreated ? new Date(String(b.DateCreated)) : new Date(),
+    };
+    if (!msg.sid) return { status: "ignored", note: "no_message_sid" };
+    const r = await ingestGroupMessage(synced.conversationId, msg, { notify: true });
+    return { status: "processed", note: r };
+  }
+  if (synced.created) {
+    // A brand-new group started from a phone: catch up on any message that arrived first.
+    const msgs = await groupTwilio.listMessages(serviceSid, sid, 20);
+    for (const m of msgs.reverse()) await ingestGroupMessage(synced.conversationId, m, { notify: true });
+  }
+  return { status: "processed", note: synced.created ? "created" : synced.note };
+}
+
+/** Safety net (every ~30 min from the queue cron): re-sync recent Twilio groups and messages. */
+async function runGroupTextingReconcileStep(force = false): Promise<{ checked: number; inserted: number } | null> {
+  if (process.env.VITEST === "true" && !force) return null;
+  const serviceSid = await groupTextingServiceSid();
+  if (!serviceSid) return null;
+  if (!force) {
+    const last = await readSystemSetting(GROUP_TEXTING_RECONCILE_KEY);
+    if (last && Date.now() - Number(last) < 30 * 60_000) return null;
+    await writeSystemSettingValue(GROUP_TEXTING_RECONCILE_KEY, String(Date.now()), "Last group texting reconcile (ms)");
+  }
+  let checked = 0;
+  let inserted = 0;
+  try {
+    const convs = await groupTwilio.listRecentConversations(serviceSid, 100);
+    for (const c of convs) {
+      if (c.state === "closed") continue;
+      const synced = await syncGroupConversation(c.sid, "phone", { mayRelease1to1: true });
+      if (!synced.conversationId) continue;
+      checked += 1;
+      const msgs = await groupTwilio.listMessages(serviceSid, c.sid, 50);
+      for (const m of msgs.reverse()) {
+        if ((await ingestGroupMessage(synced.conversationId, m, { notify: false })) === "inserted") inserted += 1;
+      }
+    }
+  } catch (e: any) {
+    console.warn("[group-texting:reconcile]", e?.message ?? e);
+  }
+  return { checked, inserted };
+}
+
+// ── Staff actions (shared by the admin routes and ATLAS) ─────────────────────
+
+async function groupLineForAdmin(adminId: number, ofgNumberId: number): Promise<RowDataPacket | null> {
+  const [[line]] = await pool.query<RowDataPacket[]>(
+    `SELECT id, e164, assigned_admin_id, group_texting_enabled FROM admin_phone_numbers WHERE id = ? AND is_active = 1 LIMIT 1`,
+    [ofgNumberId],
+  );
+  if (!line) return null;
+  const own = Number(line.assigned_admin_id) === adminId || reportReleaseManagerIds().includes(adminId);
+  return own ? line : null;
+}
+
+/** Shared checks before creating a group (used for ATLAS dry-runs too). */
+async function checkCreateGroupText(
+  adminId: number,
+  b: Record<string, any>,
+): Promise<{ error: string; status: number } | { line: RowDataPacket; phones: string[]; name: string | null; body: string }> {
+  const lineId = Number(b.ofg_number_id) || 0;
+  const line = lineId ? await groupLineForAdmin(adminId, lineId) : null;
+  if (!line) return { status: 403, error: "Pick one of your own OFG lines" };
+  if (!Number(line.group_texting_enabled)) return { status: 400, error: "Group texting is off for this line" };
+  const [lineRows] = await pool.query<RowDataPacket[]>(`SELECT e164 FROM admin_phone_numbers`);
+  const norm = normalizeGroupPhones(b.phones, lineRows.map((r) => String(r.e164)));
+  if (norm.invalid.length) return { status: 400, error: `Not a US/Canada mobile number: ${norm.invalid.join(", ")}` };
+  if (norm.ownLine.length) return { status: 400, error: "OFG lines can't be group members" };
+  if (norm.phones.length < GROUP_TEXT_MIN_MEMBERS) return { status: 400, error: `Add at least ${GROUP_TEXT_MIN_MEMBERS} people` };
+  if (norm.phones.length > GROUP_TEXT_MAX_MEMBERS) return { status: 400, error: `Max ${GROUP_TEXT_MAX_MEMBERS} people (Twilio group MMS limit)` };
+  const opted: string[] = [];
+  for (const p of norm.phones) if (await isSmsOptedOut(p)) opted.push(p);
+  if (opted.length) return { status: 400, error: `Opted out of texts (STOP): ${opted.map(prettyUsPhone).join(", ")}` };
+  if (b.members_know_each_other !== true) {
+    return { status: 400, error: "Confirm the people in this group know each other (everyone sees every number)" };
+  }
+  const body = String(b.body || "").trim();
+  if (!body) return { status: 400, error: "Write the first message" };
+  if (body.length > 1600) return { status: 400, error: "Message is longer than 1,600 characters" };
+  const name = b.name ? String(b.name).trim().slice(0, 200) || null : null;
+  return { line, phones: norm.phones, name, body };
+}
+
+async function createGroupTextCore(adminId: number, b: Record<string, any>): Promise<{ status: number; body: any }> {
+  const chk = await checkCreateGroupText(adminId, b);
+  if ("error" in chk) return { status: chk.status, body: { error: chk.error } };
+  const serviceSid = await groupTextingServiceSid();
+  if (!serviceSid) return { status: 400, body: { error: "Group texting is not set up yet" } };
+  const msvc = await readSystemSetting(GROUP_TEXTING_MSVC_KEY);
+  const names = await groupMemberNames(chk.phones);
+  const name = chk.name || defaultGroupName(chk.phones, names);
+  let twilioSid: string;
+  try {
+    twilioSid = await groupTwilio.createGroup(serviceSid, { name, messagingServiceSid: msvc, line: String(chk.line.e164), phones: chk.phones });
+  } catch (e: any) {
+    console.error("[group-texting:create]", e?.message ?? e);
+    return { status: 502, body: { error: `Twilio couldn't create the group: ${String(e?.message || e).slice(0, 200)}` } };
+  }
+  // Twilio's webhook may have created the row already (it fires during createGroup).
+  await pool.query(
+    `INSERT INTO conversations (client_id, channel, status, assigned_admin_id, ofg_number_id, is_group, twilio_conversation_sid, group_name, group_origin, last_message_at)
+     VALUES (NULL, 'sms', 'open', ?, ?, 1, ?, ?, 'staff', NOW())
+     ON DUPLICATE KEY UPDATE group_name = VALUES(group_name), group_origin = 'staff', group_parent_conversation_id = NULL`,
+    [chk.line.assigned_admin_id ?? adminId, chk.line.id, twilioSid, name],
+  );
+  const [[row]] = await pool.query<RowDataPacket[]>(`SELECT id FROM conversations WHERE twilio_conversation_sid = ?`, [twilioSid]);
+  const conversationId = Number(row.id);
+  // A staff-made group is new on purpose: drop any "continues an earlier group" note the webhook added.
+  await pool.query(
+    `DELETE FROM conversation_messages WHERE conversation_id = ? AND direction = 'system' AND JSON_EXTRACT(metadata_json, '$.continues_conversation_id') IS NOT NULL`,
+    [conversationId],
+  );
+  try {
+    const participants = await groupTwilio.listParticipants(serviceSid, twilioSid);
+    const { externals } = classifyGroupParticipants(participants, [String(chk.line.e164)]);
+    await upsertGroupMembers(conversationId, externals.length ? externals : chk.phones.map((p) => ({ phone: p, participantSid: "" })));
+  } catch {
+    await upsertGroupMembers(conversationId, chk.phones.map((p) => ({ phone: p, participantSid: "" })));
+  }
+  await pool.query(
+    `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+     VALUES ('admin', ?, 'group_text.created', 'conversation', ?, ?, 'success')`,
+    [adminId, conversationId, JSON.stringify({ line: chk.line.e164, members: chk.phones.length })],
+  );
+  const sent = await sendGroupTextCore(adminId, conversationId, { body: chk.body });
+  if (sent.status !== 200) {
+    return { status: 201, body: { ...(await loadGroupTextDetail(conversationId)), warning: `Group created, but the first message failed: ${sent.body?.error}` } };
+  }
+  return { status: 201, body: await loadGroupTextDetail(conversationId) };
+}
+
+async function sendGroupTextCore(
+  adminId: number,
+  conversationId: number,
+  b: { body?: string; media_url?: string | null; media_content_type?: string | null },
+): Promise<{ status: number; body: any }> {
+  const cv = await adminCanAccessGroup(adminId, conversationId);
+  if (!cv) return { status: 404, body: { error: "Group not found" } };
+  if (!Number(cv.group_texting_enabled)) {
+    return { status: 400, body: { error: "Group texting is off for this line", code: "line_disabled" } };
+  }
+  const text = String(b.body || "").trim();
+  if (!text && !b.media_url) return { status: 400, body: { error: "Message is empty" } };
+  if (text.length > 1600) return { status: 400, body: { error: "Message is longer than 1,600 characters" } };
+  if (!cv.twilio_conversation_sid) return { status: 400, body: { error: "This group is not linked to Twilio" } };
+  const phones = await activeGroupPhones(conversationId);
+  if (phones.length < 1) return { status: 400, body: { error: "Nobody is left in this group" } };
+  const opted: string[] = [];
+  for (const p of phones) if (await isSmsOptedOut(p)) opted.push(p);
+  if (opted.length) {
+    return { status: 400, body: { error: `Remove ${opted.map(prettyUsPhone).join(", ")} first: they opted out of texts (STOP)`, code: "member_opted_out" } };
+  }
+  const serviceSid = (await groupTextingServiceSid())!;
+  let mediaSid: string | null = null;
+  let mediaUrl: string | null = null;
+  try {
+    if (b.media_url) {
+      mediaUrl = await resolveConversationOutboundMedia(String(b.media_url));
+      const r = await fetch(mediaUrl!);
+      if (!r.ok) return { status: 400, body: { error: "Attachment could not be read" } };
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > MMS_MAX_BYTES) return { status: 400, body: { error: "Attachment exceeds the MMS size limit" } };
+      mediaSid = await groupTwilio.uploadMedia(serviceSid, buf, String(b.media_content_type || r.headers.get("content-type") || "application/octet-stream"), "attachment");
+    }
+    const sid = await groupTwilio.sendMessage(serviceSid, String(cv.twilio_conversation_sid), {
+      author: String(cv.line_e164),
+      body: text,
+      mediaSid,
+    });
+    const [[already]] = await pool.query<RowDataPacket[]>(`SELECT id FROM conversation_messages WHERE provider_message_id = ? LIMIT 1`, [sid]);
+    if (already) {
+      await pool.query(`UPDATE conversation_messages SET sent_by_admin_id = ? WHERE id = ?`, [adminId, already.id]);
+    } else {
+      await pool.query(
+        `INSERT INTO conversation_messages
+           (conversation_id, direction, channel, body, media_url, media_content_type, from_address, to_address,
+            provider_message_id, provider_status, sent_by_admin_id, metadata_json)
+         VALUES (?, 'outbound', 'sms', ?, ?, ?, ?, 'group', ?, 'sent', ?, ?)`,
+        [conversationId, text || null, mediaUrl, b.media_content_type || null, String(cv.line_e164), sid, adminId, JSON.stringify({ group: true, recipients: phones.length })],
+      );
+    }
+    await pool.query(
+      `UPDATE conversations SET last_message_at = NOW(), last_message_preview = ?, status = 'open' WHERE id = ?`,
+      [(text || "[MMS]").slice(0, 200), conversationId],
+    );
+    return { status: 200, body: { ok: true, message_sid: sid, recipients: phones.length } };
+  } catch (e: any) {
+    console.error("[group-texting:send]", e?.message ?? e);
+    return { status: 502, body: { error: `Twilio couldn't send: ${String(e?.message || e).slice(0, 200)}` } };
+  }
+}
+
+async function addGroupMemberCore(adminId: number, conversationId: number, rawPhone: string): Promise<{ status: number; body: any }> {
+  const cv = await adminCanAccessGroup(adminId, conversationId);
+  if (!cv) return { status: 404, body: { error: "Group not found" } };
+  if (!Number(cv.group_texting_enabled)) return { status: 400, body: { error: "Group texting is off for this line", code: "line_disabled" } };
+  const phone = groupTextPhoneE164(rawPhone);
+  if (!phone) return { status: 400, body: { error: "Not a US/Canada mobile number" } };
+  const [own] = await pool.query<RowDataPacket[]>(`SELECT id FROM admin_phone_numbers WHERE e164 = ?`, [phone]);
+  if (own.length) return { status: 400, body: { error: "OFG lines can't be group members" } };
+  const phones = await activeGroupPhones(conversationId);
+  if (phones.includes(phone)) return { status: 400, body: { error: "Already in the group" } };
+  if (phones.length + 1 > GROUP_TEXT_MAX_MEMBERS) return { status: 400, body: { error: `Max ${GROUP_TEXT_MAX_MEMBERS} people` } };
+  if (await isSmsOptedOut(phone)) return { status: 400, body: { error: "This number opted out of texts (STOP)" } };
+  try {
+    const serviceSid = (await groupTextingServiceSid())!;
+    const pSid = await groupTwilio.addParticipant(serviceSid, String(cv.twilio_conversation_sid), phone);
+    await upsertGroupMembers(conversationId, [...(await activeGroupMembersWithSids(conversationId)), { phone, participantSid: pSid }]);
+    await insertGroupSystemNote(conversationId, `${prettyUsPhone(phone)} was added. Phones start a new group thread when members change.`, { added: phone });
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'group_text.member_added', 'conversation', ?, ?, 'success')`,
+      [adminId, conversationId, JSON.stringify({ phone })],
+    );
+    return { status: 200, body: await loadGroupTextDetail(conversationId) };
+  } catch (e: any) {
+    return { status: 502, body: { error: `Twilio couldn't add them: ${String(e?.message || e).slice(0, 200)}` } };
+  }
+}
+
+async function activeGroupMembersWithSids(conversationId: number): Promise<Array<{ phone: string; participantSid: string }>> {
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT phone_e164, twilio_participant_sid FROM conversation_group_members WHERE conversation_id = ? AND removed_at IS NULL`,
+    [conversationId],
+  );
+  return rows.map((r) => ({ phone: String(r.phone_e164), participantSid: String(r.twilio_participant_sid || "") }));
+}
+
+async function removeGroupMemberCore(adminId: number, conversationId: number, memberId: number): Promise<{ status: number; body: any }> {
+  const cv = await adminCanAccessGroup(adminId, conversationId);
+  if (!cv) return { status: 404, body: { error: "Group not found" } };
+  const [[m]] = await pool.query<RowDataPacket[]>(
+    `SELECT id, phone_e164, twilio_participant_sid, removed_at FROM conversation_group_members WHERE id = ? AND conversation_id = ?`,
+    [memberId, conversationId],
+  );
+  if (!m) return { status: 404, body: { error: "Member not found" } };
+  if (m.removed_at) return { status: 200, body: await loadGroupTextDetail(conversationId) };
+  try {
+    if (m.twilio_participant_sid) {
+      const serviceSid = (await groupTextingServiceSid())!;
+      await groupTwilio.removeParticipant(serviceSid, String(cv.twilio_conversation_sid), String(m.twilio_participant_sid)).catch((e: any) => {
+        if (Number(e?.status) !== 404) throw e;
+      });
+    }
+    await pool.query(`UPDATE conversation_group_members SET removed_at = NOW(), removed_reason = 'staff' WHERE id = ?`, [m.id]);
+    await insertGroupSystemNote(conversationId, `${prettyUsPhone(String(m.phone_e164))} was removed from the group.`, { removed: m.phone_e164 });
+    await pool.query(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+       VALUES ('admin', ?, 'group_text.member_removed', 'conversation', ?, ?, 'success')`,
+      [adminId, conversationId, JSON.stringify({ phone: m.phone_e164 })],
+    );
+    return { status: 200, body: await loadGroupTextDetail(conversationId) };
+  } catch (e: any) {
+    return { status: 502, body: { error: `Twilio couldn't remove them: ${String(e?.message || e).slice(0, 200)}` } };
+  }
+}
+
+function mapGroupTextRow(r: RowDataPacket, members: RowDataPacket[]): GroupTextSummary {
+  return {
+    id: Number(r.id),
+    name: String(r.group_name || "Group"),
+    ofg_number_id: r.ofg_number_id != null ? Number(r.ofg_number_id) : null,
+    line_e164: r.line_e164 != null ? String(r.line_e164) : null,
+    line_owner_name: r.owner_first ? `${r.owner_first} ${r.owner_last || ""}`.trim() : null,
+    line_enabled: Boolean(Number(r.line_enabled)),
+    status: String(r.status) as GroupTextSummary["status"],
+    origin: (r.group_origin as GroupTextSummary["origin"]) || "staff",
+    parent_conversation_id: r.group_parent_conversation_id != null ? Number(r.group_parent_conversation_id) : null,
+    last_message_at: r.last_message_at != null ? eventDateTimeIso(r.last_message_at) : null,
+    last_message_preview: r.last_message_preview != null ? String(r.last_message_preview) : null,
+    unread_count: Number(r.unread_count || 0),
+    members: members
+      .filter((m) => Number(m.conversation_id) === Number(r.id))
+      .map((m) => ({
+        id: Number(m.id),
+        phone_e164: String(m.phone_e164),
+        display_name: m.client_name || m.contact_name || null,
+        client_id: m.client_id != null ? Number(m.client_id) : null,
+        contact_id: m.contact_id != null ? Number(m.contact_id) : null,
+        removed: m.removed_at != null,
+        removed_reason: m.removed_reason ?? null,
+        opted_out: Boolean(m.opted_out),
+      })),
+  };
+}
+
+const GROUP_MEMBER_SELECT = `SELECT gm.*, TRIM(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,''))) AS client_name,
+   TRIM(CONCAT(COALESCE(ct.first_name,''),' ',COALESCE(ct.last_name,''))) AS contact_name,
+   (SELECT 1 FROM sms_opt_outs o WHERE o.phone_last10 = RIGHT(gm.phone_e164, 10) LIMIT 1) AS opted_out
+ FROM conversation_group_members gm
+ LEFT JOIN clients c ON c.id = gm.client_id
+ LEFT JOIN contacts ct ON ct.id = gm.contact_id`;
+
+async function listGroupTextsCore(adminId: number, q: { status?: string; search?: string; client_id?: number }): Promise<{ status: number; body: any }> {
+  const scope = await groupTextScopeSql(adminId);
+  const where = ["cv.is_group = 1", scope.sql];
+  const args: unknown[] = [...scope.params];
+  if (q.status === "closed") where.push("cv.status IN ('closed','archived')");
+  else where.push("cv.status NOT IN ('closed','archived')");
+  if (q.client_id) {
+    where.push("EXISTS (SELECT 1 FROM conversation_group_members x WHERE x.conversation_id = cv.id AND x.client_id = ?)");
+    args.push(q.client_id);
+  }
+  if (q.search) {
+    const like = `%${q.search.replace(/[%_]/g, "")}%`;
+    const digits = q.search.replace(/\D/g, "");
+    where.push(`(cv.group_name LIKE ? OR cv.last_message_preview LIKE ?${digits.length >= 4 ? " OR EXISTS (SELECT 1 FROM conversation_group_members y WHERE y.conversation_id = cv.id AND y.phone_e164 LIKE ?)" : ""})`);
+    args.push(like, like, ...(digits.length >= 4 ? [`%${digits}%`] : []));
+  }
+  const [rows] = await pool.query<RowDataPacket[]>(
+    `SELECT cv.*, p.e164 AS line_e164, p.group_texting_enabled AS line_enabled, a.first_name AS owner_first, a.last_name AS owner_last
+     FROM conversations cv
+     LEFT JOIN admin_phone_numbers p ON p.id = cv.ofg_number_id
+     LEFT JOIN admins a ON a.id = p.assigned_admin_id
+     WHERE ${where.join(" AND ")}
+     ORDER BY cv.last_message_at DESC LIMIT 200`,
+    args,
+  );
+  const ids = rows.map((r) => Number(r.id));
+  const [members] = ids.length
+    ? await pool.query<RowDataPacket[]>(`${GROUP_MEMBER_SELECT} WHERE gm.conversation_id IN (?) ORDER BY gm.id ASC`, [ids])
+    : [[] as RowDataPacket[]];
+  const body: GroupTextsListResponse = {
+    groups: rows.map((r) => mapGroupTextRow(r, members)),
+    lines: (await loadGroupTextingLines()).filter((l) => l.enabled && (reportReleaseManagerIds().includes(adminId) || l.owner_admin_id === adminId)),
+  };
+  return { status: 200, body };
+}
+
+async function loadGroupTextDetail(conversationId: number): Promise<GroupTextDetail> {
+  const [[r]] = await pool.query<RowDataPacket[]>(
+    `SELECT cv.*, p.e164 AS line_e164, p.group_texting_enabled AS line_enabled, a.first_name AS owner_first, a.last_name AS owner_last
+     FROM conversations cv LEFT JOIN admin_phone_numbers p ON p.id = cv.ofg_number_id
+     LEFT JOIN admins a ON a.id = p.assigned_admin_id WHERE cv.id = ?`,
+    [conversationId],
+  );
+  const [members] = await pool.query<RowDataPacket[]>(`${GROUP_MEMBER_SELECT} WHERE gm.conversation_id = ? ORDER BY gm.id ASC`, [conversationId]);
+  const [msgs] = await pool.query<RowDataPacket[]>(
+    `SELECT * FROM (
+       SELECT m.*, CONCAT(a.first_name,' ',a.last_name) AS sent_by_admin_name
+       FROM conversation_messages m LEFT JOIN admins a ON a.id = m.sent_by_admin_id
+       WHERE m.conversation_id = ? ORDER BY m.id DESC LIMIT 500
+     ) newest ORDER BY newest.created_at ASC, newest.id ASC`,
+    [conversationId],
+  );
+  return { group: mapGroupTextRow(r, members), messages: msgs.map((m) => ({
+      id: Number(m.id),
+      direction: m.direction,
+      body: m.body != null ? decodeLiteralUnicodeEscapes(String(m.body)) : null,
+      media_url: m.media_url ?? null,
+      media_content_type: m.media_content_type ?? null,
+      from_address: m.from_address ?? null,
+      provider_status: m.provider_status ?? null,
+      sent_by_admin_id: m.sent_by_admin_id != null ? Number(m.sent_by_admin_id) : null,
+      sent_by_admin_name: m.sent_by_admin_name ?? null,
+      created_at: eventDateTimeIso(m.created_at),
+    })),
+  };
+}
+
+async function getGroupTextCore(adminId: number, conversationId: number): Promise<{ status: number; body: any }> {
+  const cv = await adminCanAccessGroup(adminId, conversationId);
+  if (!cv) return { status: 404, body: { error: "Group not found" } };
+  await pool.query(`UPDATE conversations SET unread_count = 0 WHERE id = ?`, [conversationId]);
+  return { status: 200, body: await loadGroupTextDetail(conversationId) };
+}
+
+async function setGroupTextStatusCore(adminId: number, conversationId: number, b: { status?: string; name?: string }): Promise<{ status: number; body: any }> {
+  const cv = await adminCanAccessGroup(adminId, conversationId);
+  if (!cv) return { status: 404, body: { error: "Group not found" } };
+  const sets: string[] = [];
+  const args: unknown[] = [];
+  if (b.status !== undefined) {
+    if (!["open", "closed"].includes(String(b.status))) return { status: 400, body: { error: "Invalid status" } };
+    sets.push("status = ?");
+    args.push(b.status);
+  }
+  if (b.name !== undefined) {
+    const n = String(b.name).trim().slice(0, 200);
+    if (!n) return { status: 400, body: { error: "Name can't be empty" } };
+    sets.push("group_name = ?");
+    args.push(n);
+  }
+  if (!sets.length) return { status: 400, body: { error: "Nothing to update" } };
+  await pool.query(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`, [...args, conversationId]);
+  return { status: 200, body: await loadGroupTextDetail(conversationId) };
+}
+
+/**
+ * 1:1 SMS webhook guard: a group member on an enabled line whose text was just stored as a
+ * group message is not handled again as a 1:1 text, and group members never get a private AI reply.
+ */
+async function groupTextInboundGuard(from: string, to: string, body: string): Promise<{ skip: boolean; inActiveGroup: boolean }> {
+  const fromE = groupTextPhoneE164(from);
+  if (!fromE) return { skip: false, inActiveGroup: false };
+  const [[hit]] = await pool.query<RowDataPacket[]>(
+    `SELECT cv.id FROM conversation_group_members gm
+     JOIN conversations cv ON cv.id = gm.conversation_id
+     JOIN admin_phone_numbers p ON p.id = cv.ofg_number_id
+     WHERE gm.phone_e164 = ? AND gm.removed_at IS NULL AND cv.is_group = 1 AND cv.status = 'open'
+       AND p.e164 = ? AND p.group_texting_enabled = 1 LIMIT 1`,
+    [fromE, groupTextPhoneE164(to) || to],
+  );
+  if (!hit) return { skip: false, inActiveGroup: false };
+  const [[same]] = await pool.query<RowDataPacket[]>(
+    `SELECT m.id FROM conversation_messages m JOIN conversations cv ON cv.id = m.conversation_id
+     WHERE cv.is_group = 1 AND m.direction = 'inbound' AND m.from_address = ? AND COALESCE(m.body,'') = ?
+       AND m.created_at >= DATE_SUB(NOW(), INTERVAL ? SECOND) LIMIT 1`,
+    [fromE, String(body || ""), GROUP_DUPLICATE_WINDOW_SEC],
+  );
+  return { skip: Boolean(same), inActiveGroup: true };
+}
+
 async function publishConversationRealtime(event: {
   type: string;
   adminIds?: number[];
@@ -82481,6 +83788,96 @@ function buildApp() {
     return res.status(200).json({ ok: true });
   });
 
+
+  // ── Group texting: Twilio Conversations webhook (groups only; 1:1 stays on /sms) ──
+  app.post("/api/webhooks/twilio/conversations", async (req, res) => {
+    if (!isValidTwilioWebhookRequest(req)) return res.status(403).send("Invalid signature");
+    const b = (req.body || {}) as Record<string, unknown>;
+    const key = groupTextEventKey(b);
+    try {
+      const [ins] = await pool.query<ResultSetHeader>(
+        `INSERT IGNORE INTO twilio_conversation_events (idempotency_key, event_type, conversation_sid, message_sid, participant_sid, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [key, String(b.EventType || ""), String(b.ConversationSid || "") || null, String(b.MessageSid || "") || null,
+         String(b.ParticipantSid || "") || null, JSON.stringify(b)],
+      );
+      let eventId = ins.affectedRows === 1 ? ins.insertId : 0;
+      if (!eventId) {
+        // Seen before: only a failed one is re-processed (claimed atomically so parallel retries don't both run).
+        const [[prev]] = await pool.query<RowDataPacket[]>(`SELECT id FROM twilio_conversation_events WHERE idempotency_key = ?`, [key]);
+        if (!prev) return res.status(500).send("");
+        const [claim] = await pool.query<ResultSetHeader>(
+          `UPDATE twilio_conversation_events SET status = 'received', note = NULL WHERE id = ? AND status = 'failed'`,
+          [prev.id],
+        );
+        if (claim.affectedRows !== 1) return res.status(200).send("");
+        eventId = Number(prev.id);
+      }
+      try {
+        const r = await processGroupTextEvent(b);
+        await pool.query(`UPDATE twilio_conversation_events SET status = ?, note = ?, processed_at = NOW() WHERE id = ?`,
+          [r.status, r.note ?? null, eventId]);
+        return res.status(200).send("");
+      } catch (err: any) {
+        console.error("[group-texting:webhook]", err?.message ?? err);
+        await pool.query(`UPDATE twilio_conversation_events SET status = 'failed', note = ? WHERE id = ?`,
+          [String(err?.message || err).slice(0, 500), eventId]);
+        return res.status(500).send(""); // Twilio retries; the reconcile cron is the backstop
+      }
+    } catch (err: any) {
+      console.error("[group-texting:webhook-store]", err?.message ?? err);
+      return res.status(500).send("");
+    }
+  });
+
+  // ── Group texting: staff routes ──
+  app.get("/api/admin/group-texts", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await listGroupTextsCore(req.auth!.id, {
+      status: String(req.query.status || "open"),
+      search: req.query.search ? String(req.query.search).slice(0, 100) : undefined,
+      client_id: Number(req.query.client_id) || undefined,
+    });
+    res.status(r.status).json(r.body);
+  });
+  app.post("/api/admin/group-texts", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await createGroupTextCore(req.auth!.id, req.body || {});
+    res.status(r.status).json(r.body);
+  });
+  app.get("/api/admin/group-texts/lines", requireAdmin, requireSuperAdmin, async (_req: AuthedRequest, res) => {
+    res.json({ lines: (await loadGroupTextingLines()).filter((l) => groupTextPhoneE164(l.e164)) });
+  });
+  app.patch("/api/admin/group-texts/lines/:id", requireAdmin, requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const r = await setGroupTextingLineCore(Number(req.params.id), req.body?.enabled === true, req.auth!.id);
+    res.status(r.status).json(r.body);
+  });
+  app.get("/api/admin/group-texts/:id", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await getGroupTextCore(req.auth!.id, Number(req.params.id));
+    res.status(r.status).json(r.body);
+  });
+  app.patch("/api/admin/group-texts/:id", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await setGroupTextStatusCore(req.auth!.id, Number(req.params.id), req.body || {});
+    res.status(r.status).json(r.body);
+  });
+  app.post("/api/admin/group-texts/:id/messages", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await sendGroupTextCore(req.auth!.id, Number(req.params.id), req.body || {});
+    res.status(r.status).json(r.body);
+  });
+  app.post("/api/admin/group-texts/:id/members", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await addGroupMemberCore(req.auth!.id, Number(req.params.id), String(req.body?.phone || ""));
+    res.status(r.status).json(r.body);
+  });
+  app.delete("/api/admin/group-texts/:id/members/:memberId", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await removeGroupMemberCore(req.auth!.id, Number(req.params.id), Number(req.params.memberId));
+    res.status(r.status).json(r.body);
+  });
+
   app.post("/api/webhooks/twilio/sms", async (req, res) => {
     if (!process.env.TWILIO_AUTH_TOKEN && IS_PROD) {
       res.set("Content-Type", "text/xml");
@@ -82515,6 +83912,12 @@ function buildApp() {
         res.set("Content-Type", "text/xml");
         return res.send("<Response/>");
       }
+    }
+    // Group texting: if Twilio also delivered a group text here as 1:1, the group thread
+    // already has it — don't show it twice (only exact same sender+text within 3 min).
+    if ((await groupTextInboundGuard(from, to, body)).skip) {
+      res.set("Content-Type", "text/xml");
+      return res.send("<Response/>");
     }
     // TCPA: keep our own STOP list (bulk / automated texts skip it); START removes.
     await recordSmsOptKeyword(from, body);
@@ -83425,6 +84828,7 @@ function buildApp() {
       await runBillingCronStep();
       await runProductivityCronStep();
       await runBillingPaymentMethodAlertStep();
+      await runGroupTextingReconcileStep().catch((e) => console.warn("[group-texting:cron]", e?.message ?? e));
 
       const batchSize = 50;
       const maxAttempts = 3;

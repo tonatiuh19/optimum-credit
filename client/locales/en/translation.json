@@ -4794,5 +4794,85 @@
         "notes": "Anything we should know? (optional)"
       }
     }
+  },
+  "groupTexts": {
+    "title": "Group texts",
+    "new": "New group",
+    "badge": "Group",
+    "fromPhone": "Started on a phone",
+    "backToInbox": "Inbox",
+    "backToList": "Back",
+    "search": "Search groups, text or phone",
+    "empty": "No group texts yet. Start one, or they appear here when someone adds your line to a group on their phone.",
+    "pick": "Pick a group to read and reply. Everyone in the group sees every message.",
+    "noLinesHint": "Group texting isn't turned on for your line yet. Ask a super admin to turn it on.",
+    "status": {
+      "open": "Open",
+      "closed": "Closed"
+    },
+    "viaLine": "Via {{line}} · {{owner}}",
+    "you": "You",
+    "close": "Close",
+    "reopen": "Reopen",
+    "send": "Send",
+    "attachment": "Attachment",
+    "continues": "Members changed on a phone, so this continues an earlier group. Open the earlier one →",
+    "composer": "Text all {{n}} people…",
+    "closedHint": "This group is closed. Reopen it to text.",
+    "everyoneSees": "Everyone in the group sees every number and every reply. Never share private account details here.",
+    "optedOutBlock": "{{names}} texted STOP. Remove them before sending.",
+    "cancel": "Cancel",
+    "form": {
+      "title": "New group text",
+      "subtitle": "2–9 US/Canada mobile numbers plus your line. Replies come back here.",
+      "line": "Send from",
+      "lineRequired": "Pick a line",
+      "phones": "People",
+      "phonesPlaceholder": "One number per line, e.g. (949) 555-0101",
+      "phonesRequired": "Add at least 2 numbers",
+      "phonesInvalid": "Only US/Canada mobile numbers (no toll-free)",
+      "phonesCount": "Add between 2 and {{max}} people",
+      "name": "Group name (only staff see it)",
+      "namePlaceholder": "e.g. Garcia family",
+      "body": "First message",
+      "bodyRequired": "Write the first message",
+      "know": "These people know each other",
+      "knowHint": "Everyone will see everyone's number. Only group people who already know each other (family, co-signers, a couple).",
+      "knowRequired": "Confirm they know each other",
+      "submit": "Start group"
+    },
+    "members": {
+      "title": "Members ({{n}})",
+      "subtitle": "Our line plus everyone in the group.",
+      "ourLine": "Our line",
+      "client": "Client",
+      "contact": "Contact",
+      "remove": "Remove",
+      "removed": "No longer in the group",
+      "add": "Add",
+      "addPlaceholder": "Add a number",
+      "changeHint": "Phones usually start a new thread when members change; it stays linked here.",
+      "reason": {
+        "staff": "removed by staff",
+        "opt_out": "texted STOP",
+        "phone_side": "left on their phone",
+        "sync": "no longer in the group"
+      }
+    },
+    "lines": {
+      "button": "Lines",
+      "title": "Group texting lines",
+      "subtitle": "Turn group texting on per OFG line. 1:1 texts on the line don't change.",
+      "unassigned": "Not assigned",
+      "note": "Only lines assigned to an active team member, in our registered (A2P) messaging service, with MMS on, can run groups.",
+      "blocked": {
+        "inactive": "inactive",
+        "not_assigned": "not assigned to an active team member",
+        "not_in_twilio": "not in our Twilio account",
+        "not_us_long_code": "not a US number",
+        "no_mms": "MMS is off"
+      }
+    },
+    "lineOffHint": "Group texting is off for this line. Replies still arrive here."
   }
 }

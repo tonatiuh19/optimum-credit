@@ -1547,6 +1547,129 @@ paths:
         "200": { description: "{ qr: EventPrintedQr }" }
         "400": { description: Invalid id, or the session is over/cancelled/inactive }
         "404": { description: QR code or session not found }
+  /admin/group-texts:
+    get:
+      tags: [Conversations]
+      summary: List group texts (group MMS) visible to this admin
+      description: Same visibility as 1:1 threads (line owner + assignee; release managers see all). Also returns the enabled lines this admin can start groups from. MCP list_group_texts.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [open, closed] } }
+        - { in: query, name: search, schema: { type: string } }
+        - { in: query, name: client_id, schema: { type: integer } }
+      responses:
+        "200": { description: "{ groups: GroupTextSummary[], lines: GroupTextingLine[] }" }
+        "403": { description: No assigned OFG line }
+    post:
+      tags: [Conversations]
+      summary: Start a group text from an enabled OFG line and send the first message
+      description: "2-9 US/Canada mobile numbers; blocked if any number texted STOP; members_know_each_other must be true. Owner of the line or a release manager only. Audited as group_text.created. MCP create_group_text (dry-run, then CONFIRM)."
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ofg_number_id, phones, body, members_know_each_other]
+              properties:
+                ofg_number_id: { type: integer }
+                phones: { type: array, items: { type: string } }
+                name: { type: string, nullable: true }
+                body: { type: string, maxLength: 1600 }
+                members_know_each_other: { type: boolean }
+      responses:
+        "201": { description: "GroupTextDetail (warning set if the group was created but the first text failed)" }
+        "400": { description: Invalid numbers, opted-out member, missing confirmation, or line not enabled }
+        "403": { description: Not your line }
+        "502": { description: Twilio refused }
+  /admin/group-texts/lines:
+    get:
+      tags: [Conversations]
+      summary: Super admin - every US OFG line with its group-texting state and why a line can't be enabled
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ lines: GroupTextingLine[] }" }
+  /admin/group-texts/lines/{id}:
+    patch:
+      tags: [Conversations]
+      summary: Super admin - turn group texting on/off for one OFG line
+      description: "On: checks the line (active, assigned to an active team member, in Twilio, MMS on, in an A2P messaging service), creates the OFG Group Texting Conversations service if needed and a Twilio address configuration (autocreation) for the number. Off: removes it. 1:1 texts on the line never change. Audited as group_texting.enabled/disabled."
+      security: [{ bearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200": { description: "{ lines: GroupTextingLine[] }" }
+        "400": { description: Line not eligible (code says why) }
+        "502": { description: Twilio refused }
+  /admin/group-texts/{id}:
+    get:
+      tags: [Conversations]
+      summary: One group (members + last 500 messages); marks it read
+      security: [{ bearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: GroupTextDetail }
+        "404": { description: Not found or not visible }
+    patch:
+      tags: [Conversations]
+      summary: Rename or open/close a group
+      security: [{ bearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { status: { type: string, enum: [open, closed] }, name: { type: string } } }
+      responses:
+        "200": { description: GroupTextDetail }
+  /admin/group-texts/{id}/messages:
+    post:
+      tags: [Conversations]
+      summary: Text everyone in the group
+      description: Blocked (code member_opted_out) while any member has texted STOP. MCP send_group_text.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, maxLength: 1600 }
+                media_url: { type: string, description: Our stored MMS media URL }
+                media_content_type: { type: string }
+      responses:
+        "200": { description: "{ ok, message_sid, recipients }" }
+        "400": { description: Empty, too long, or a member opted out }
+        "502": { description: Twilio refused }
+  /admin/group-texts/{id}/members:
+    post:
+      tags: [Conversations]
+      summary: Add a person (max 9 + our line). Audited as group_text.member_added
+      security: [{ bearerAuth: [] }]
+      parameters: [{ in: path, name: id, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [phone], properties: { phone: { type: string } } }
+      responses:
+        "200": { description: GroupTextDetail }
+  /admin/group-texts/{id}/members/{memberId}:
+    delete:
+      tags: [Conversations]
+      summary: Remove a person from the group. Audited as group_text.member_removed
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: integer } }
+        - { in: path, name: memberId, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: GroupTextDetail }
   /admin/booking-calendars:
     get:
       tags: [Event Marketing]
@@ -3250,6 +3373,19 @@ paths:
         "503":
           description: Webhook not configured (production only)
 
+  /webhooks/twilio/conversations:
+    post:
+      tags: [Webhooks]
+      summary: Twilio Conversations webhook (group texts only)
+      description: "Signed by Twilio (X-Twilio-Signature). Each delivery is stored once in twilio_conversation_events (retries of a failed event are re-processed). Syncs the conversation + members from Twilio, stores messages (never AI-answered), handles STOP (opt-out everywhere + removed from the group) and links phone-side member changes to the earlier group. Twilio conversations with only one outside person are released (1:1 stays on /webhooks/twilio/sms). 500 = Twilio retries; a 30-minute reconcile in /cron/process-queue is the backstop."
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema: { type: object }
+      responses:
+        "200": { description: Stored / ignored }
+        "403": { description: Invalid signature }
+        "500": { description: Failed - Twilio retries }
   /webhooks/twilio/sms:
     post:
       tags: [CRC]

@@ -4794,5 +4794,85 @@
         "notes": "¿Algo que debamos saber? (opcional)"
       }
     }
+  },
+  "groupTexts": {
+    "title": "Textos grupales",
+    "new": "Nuevo grupo",
+    "badge": "Grupo",
+    "fromPhone": "Iniciado en un teléfono",
+    "backToInbox": "Bandeja",
+    "backToList": "Atrás",
+    "search": "Buscar grupos, texto o teléfono",
+    "empty": "Aún no hay textos grupales. Crea uno, o aparecerán aquí cuando alguien agregue tu línea a un grupo desde su teléfono.",
+    "pick": "Elige un grupo para leer y responder. Todos en el grupo ven cada mensaje.",
+    "noLinesHint": "Los textos grupales aún no están activados en tu línea. Pide a un super admin que los active.",
+    "status": {
+      "open": "Abiertos",
+      "closed": "Cerrados"
+    },
+    "viaLine": "Por {{line}} · {{owner}}",
+    "you": "Tú",
+    "close": "Cerrar",
+    "reopen": "Reabrir",
+    "send": "Enviar",
+    "attachment": "Adjunto",
+    "continues": "Los miembros cambiaron en un teléfono, así que esto continúa un grupo anterior. Abrir el anterior →",
+    "composer": "Escribir a las {{n}} personas…",
+    "closedHint": "Este grupo está cerrado. Reábrelo para escribir.",
+    "everyoneSees": "Todos en el grupo ven cada número y cada respuesta. Nunca compartas datos privados de la cuenta aquí.",
+    "optedOutBlock": "{{names}} envió STOP. Quítalo(s) antes de enviar.",
+    "cancel": "Cancelar",
+    "form": {
+      "title": "Nuevo texto grupal",
+      "subtitle": "2–9 celulares de EE. UU./Canadá más tu línea. Las respuestas llegan aquí.",
+      "line": "Enviar desde",
+      "lineRequired": "Elige una línea",
+      "phones": "Personas",
+      "phonesPlaceholder": "Un número por línea, ej. (949) 555-0101",
+      "phonesRequired": "Agrega al menos 2 números",
+      "phonesInvalid": "Solo celulares de EE. UU./Canadá (sin números gratuitos)",
+      "phonesCount": "Agrega entre 2 y {{max}} personas",
+      "name": "Nombre del grupo (solo lo ve el equipo)",
+      "namePlaceholder": "ej. Familia García",
+      "body": "Primer mensaje",
+      "bodyRequired": "Escribe el primer mensaje",
+      "know": "Estas personas se conocen",
+      "knowHint": "Todos verán el número de todos. Agrupa solo a personas que ya se conocen (familia, codeudores, una pareja).",
+      "knowRequired": "Confirma que se conocen",
+      "submit": "Crear grupo"
+    },
+    "members": {
+      "title": "Miembros ({{n}})",
+      "subtitle": "Nuestra línea más todos en el grupo.",
+      "ourLine": "Nuestra línea",
+      "client": "Cliente",
+      "contact": "Contacto",
+      "remove": "Quitar",
+      "removed": "Ya no están en el grupo",
+      "add": "Agregar",
+      "addPlaceholder": "Agregar un número",
+      "changeHint": "Los teléfonos suelen crear un hilo nuevo cuando cambian los miembros; aquí queda vinculado.",
+      "reason": {
+        "staff": "quitado por el equipo",
+        "opt_out": "envió STOP",
+        "phone_side": "salió desde su teléfono",
+        "sync": "ya no está en el grupo"
+      }
+    },
+    "lines": {
+      "button": "Líneas",
+      "title": "Líneas con textos grupales",
+      "subtitle": "Activa los textos grupales por línea OFG. Los textos 1 a 1 de la línea no cambian.",
+      "unassigned": "Sin asignar",
+      "note": "Solo las líneas asignadas a un miembro activo del equipo, en nuestro servicio de mensajería registrado (A2P), con MMS activo, pueden tener grupos.",
+      "blocked": {
+        "inactive": "inactiva",
+        "not_assigned": "no asignada a un miembro activo",
+        "not_in_twilio": "no está en nuestra cuenta de Twilio",
+        "not_us_long_code": "no es un número de EE. UU.",
+        "no_mms": "MMS desactivado"
+      }
+    },
+    "lineOffHint": "Los textos grupales están desactivados en esta línea. Las respuestas siguen llegando aquí."
   }
 }
