@@ -20,9 +20,15 @@ let clientId = 0;
 let caseId = 0;
 let sessionId = 0;
 
+// Report dates relative to today so the "recent" case never ages past the 45-day rule.
+const isoDaysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const AFTER_ISO = isoDaysAgo(10);
+const BEFORE_ISO = isoDaysAgo(45);
+const AFTER_US = `${AFTER_ISO.slice(5, 7)}/${AFTER_ISO.slice(8, 10)}/${AFTER_ISO.slice(0, 4)}`;
+
 const DATA: OfGReportData = {
   client: { firstName: "Enh", lastName: "Wizard" },
-  reportDate: { before: "2026-10-01", after: "2026-11-05" },
+  reportDate: { before: BEFORE_ISO, after: AFTER_ISO },
   bureauScores: {
     transunion: { before: 511, after: 548 },
     experian: { before: 555, after: 590 },
@@ -141,7 +147,7 @@ describe("progress report enhancement (preview)", () => {
   it("v2: account-level wins/targets once Before and After are both ready", async () => {
     const after = {
       ...FILE,
-      reportDate: "11/05/2026",
+      reportDate: AFTER_US,
       accounts: [
         ...FILE.accounts.filter((a) => a.creditor !== "LEAFY FINANCIAL"),
         acct({ creditor: "KLARNA", section: "installment", bureaus: { TU: tl({ paymentStatus: "Late 30 Days", late30: 1 }) } }),
