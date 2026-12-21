@@ -24,3 +24,24 @@ export function formatUsPhone(e164: string): string {
   const ten = d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
   return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : e164;
 }
+
+/** US/Canada mobile → E.164 (+1XXXXXXXXXX), or null (same rule as the server). */
+export function toGroupE164(raw: string): string | null {
+  if (!isUsMobileForGroup(raw)) return null;
+  const d = String(raw || "").replace(/\D/g, "");
+  return `+1${d.length === 11 ? d.slice(1) : d}`;
+}
+
+/** A person picked for a new group text (client, CRM contact or a typed number). */
+export type GroupMemberChip = {
+  /** E.164 when it's a valid US mobile, else the raw number (flagged invalid). */
+  phone: string;
+  label: string;
+  kind: "client" | "contact" | "phone";
+};
+
+/** Adds a chip unless that number is already in the list (compares last 10 digits). */
+export function addGroupMemberChip(list: GroupMemberChip[], chip: GroupMemberChip): GroupMemberChip[] {
+  const k = (p: string) => p.replace(/\D/g, "").slice(-10);
+  return list.some((c) => k(c.phone) === k(chip.phone)) ? list : [...list, chip];
+}

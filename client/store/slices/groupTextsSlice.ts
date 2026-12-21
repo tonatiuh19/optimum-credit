@@ -2,6 +2,8 @@ import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import api, { formatAxiosError } from "@/lib/api";
 import type {
   CreateGroupTextRequest,
+  GroupMemberCheck,
+  GroupMemberCheckResponse,
   GroupTextDetail,
   GroupTextingLine,
   GroupTextsListResponse,
@@ -11,6 +13,10 @@ import type {
 interface GroupTextsState {
   groups: GroupTextSummary[];
   lines: GroupTextingLine[];
+  /** True once the list (and the admin's usable lines) loaded at least once. */
+  linesLoaded: boolean;
+  /** Pre-checks of people picked for a new group, keyed by E.164. */
+  memberChecks: Record<string, GroupMemberCheck>;
   listLoading: boolean;
   listError: string | null;
   statusFilter: "open" | "closed";
@@ -35,6 +41,8 @@ interface GroupTextsState {
 const initialState: GroupTextsState = {
   groups: [],
   lines: [],
+  linesLoaded: false,
+  memberChecks: {},
   listLoading: false,
   listError: null,
   statusFilter: "open",
@@ -90,6 +98,19 @@ export const createGroupText = createAsyncThunk<GroupTextDetail, CreateGroupText
     try {
       const { data } = await api.post<GroupTextDetail>("/admin/group-texts", body);
       return data;
+    } catch (e) {
+      return rejectWithValue(formatAxiosError(e, "Something went wrong"));
+    }
+  },
+);
+
+/** Flags people before a group is created (STOP / not a US mobile / one of our lines). */
+export const checkGroupMembers = createAsyncThunk<GroupMemberCheck[], string[], { rejectValue: string }>(
+  "groupTexts/checkMembers",
+  async (phones, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post<GroupMemberCheckResponse>("/admin/group-texts/check-members", { phones });
+      return data.members;
     } catch (e) {
       return rejectWithValue(formatAxiosError(e, "Something went wrong"));
     }
@@ -210,6 +231,10 @@ const groupTextsSlice = createSlice({
         s.listLoading = false;
         s.groups = a.payload.groups;
         s.lines = a.payload.lines;
+        s.linesLoaded = true;
+      })
+      .addCase(checkGroupMembers.fulfilled, (s, a) => {
+        for (const m of a.payload) if (m.e164) s.memberChecks[m.e164] = m;
       })
       .addCase(fetchGroupTexts.rejected, (s, a) => {
         s.listLoading = false;

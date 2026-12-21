@@ -126,6 +126,9 @@ import { SocialReplyWindowChip } from "@/components/conversations/SocialReplyWin
 import { SocialMessageAttachments } from "@/components/conversations/SocialMessageAttachments";
 import { ConversationsFilterBar } from "@/components/conversations/ConversationsFilterBar";
 import { GroupTextsHub } from "@/components/conversations/GroupTextsHub";
+import { GroupTextComposeForm } from "@/components/conversations/GroupTextComposeForm";
+import { fetchGroupTexts } from "@/store/slices/groupTextsSlice";
+import { addGroupMemberChip, toGroupE164, type GroupMemberChip } from "@/lib/groupTexting";
 import { loadFilterPrefs, saveFilterPrefs, type ConversationsFilterPrefs } from "@/lib/conversationsFilterPrefs";
 import { socialReplyWindowState } from "@/lib/socialReplyWindow";
 
@@ -256,6 +259,13 @@ export default function AdminConversations() {
     number | null
   >(null);
   const [composeOpen, setComposeOpen] = useState(false);
+  /** New message: a 1:1 text, or start a group text (same dialog). */
+  const [composeMode, setComposeMode] = useState<"one" | "group">("one");
+  const [groupSeed, setGroupSeed] = useState<{ members: GroupMemberChip[]; body: string; key: number } | null>(null);
+  const [hubGroupId, setHubGroupId] = useState<number | null>(null);
+  const [hubLinesOpen, setHubLinesOpen] = useState(false);
+  const groupLines = useAppSelector((s) => s.groupTexts.lines);
+  const groupLinesLoaded = useAppSelector((s) => s.groupTexts.linesLoaded);
   const [composeTarget, setComposeTarget] =
     useState<ConversationComposeTarget | null>(null);
   const [composeChannel, setComposeChannel] = useState<
@@ -1412,7 +1422,10 @@ export default function AdminConversations() {
 
   const handleComposeOpenChange = (open: boolean) => {
     setComposeOpen(open);
+    if (open && !groupLinesLoaded) void dispatch(fetchGroupTexts());
     if (!open) {
+      setComposeMode("one");
+      setGroupSeed(null);
       setComposeTarget(null);
       setComposeBody("");
       setComposeChannel("sms");
@@ -1856,7 +1869,7 @@ export default function AdminConversations() {
                 title={t("groupTexts.title")}
               >
                 <Users className="w-4 h-4" />
-                <span className="hidden lg:inline">{t("groupTexts.title")}</span>
+                <span className="hidden sm:inline">{t("groupTexts.title")}</span>
               </Button>
             )}
             {!guideOpen && (
@@ -1888,9 +1901,12 @@ export default function AdminConversations() {
 
       {groupMode ? (
         <GroupTextsHub
-          initialGroupId={Number(searchParams.get("group")) || null}
+          initialGroupId={hubGroupId ?? (Number(searchParams.get("group")) || null)}
+          initialLinesOpen={hubLinesOpen}
           onExit={() => {
             setGroupMode(false);
+            setHubGroupId(null);
+            setHubLinesOpen(false);
             if (searchParams.get("group")) navigate("/admin/conversations", { replace: true });
           }}
         />
@@ -2757,6 +2773,53 @@ export default function AdminConversations() {
           <DialogHeader className="p-4 pb-2">
             <DialogTitle>{t("conversations.newMessage")}</DialogTitle>
           </DialogHeader>
+          <div
+            role="tablist"
+            aria-label={t("groupTexts.compose.modeLabel")}
+            className="mx-4 mb-3 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
+          >
+            {(["one", "group"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={composeMode === m}
+                onClick={() => {
+                  if (m === "group" && !groupSeed) setGroupSeed({ members: [], body: composeBody, key: Date.now() });
+                  setComposeMode(m);
+                }}
+                className={cn(
+                  "inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-sm font-medium transition-all duration-200",
+                  composeMode === m ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {m === "group" ? <Users className="w-4 h-4" /> : <MessageSquare className="w-4 h-4" />}
+                {t(m === "group" ? "groupTexts.compose.modeGroup" : "groupTexts.compose.modeOne")}
+              </button>
+            ))}
+          </div>
+          {composeMode === "group" ? (
+            <div className="px-4 pb-4">
+              <GroupTextComposeForm
+                key={groupSeed?.key ?? 0}
+                initialMembers={groupSeed?.members}
+                initialBody={groupSeed?.body}
+                onCreated={(id) => {
+                  handleComposeOpenChange(false);
+                  setHubGroupId(id);
+                  setGroupMode(true);
+                  toast({ title: t("groupTexts.compose.created") });
+                }}
+                onCancel={() => handleComposeOpenChange(false)}
+                onManageLines={() => {
+                  handleComposeOpenChange(false);
+                  setHubLinesOpen(true);
+                  setGroupMode(true);
+                }}
+              />
+            </div>
+          ) : (
+          <>
           <div className="px-4 pb-2 space-y-3">
             <ConversationComposeTargetPicker
               value={composeTarget}
@@ -2835,6 +2898,46 @@ export default function AdminConversations() {
                     disabled={sending || composeSending}
                     defaultExpanded
                   />
+                  {composeAlsoRecipients.length > 0 && (
+                    <div className="mt-2 rounded-xl border border-primary/20 bg-primary/5 p-3 space-y-1.5 animate-in fade-in-0 slide-in-from-top-1 duration-200">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <Users className="w-3.5 h-3.5 text-primary" />
+                        {t("groupTexts.compose.alsoAsGroupTitle")}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">{t("groupTexts.compose.alsoAsGroupBody")}</p>
+                      {groupLines.length > 0 ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5"
+                          disabled={sending || composeSending}
+                          onClick={() => {
+                            const c = composeTarget.client;
+                            let members: GroupMemberChip[] = [];
+                            const clientPhone = String(c.phone || "");
+                            if (clientPhone) {
+                              members = addGroupMemberChip(members, {
+                                phone: toGroupE164(clientPhone) ?? clientPhone,
+                                label: `${c.first_name} ${c.last_name || ""}`.trim(),
+                                kind: "client",
+                              });
+                            }
+                            for (const r of composeAlsoRecipients) {
+                              members = addGroupMemberChip(members, { phone: toGroupE164(r.phone) ?? r.phone, label: r.label, kind: "contact" });
+                            }
+                            setGroupSeed({ members, body: composeBody, key: Date.now() });
+                            setComposeMode("group");
+                          }}
+                        >
+                          <Users className="w-4 h-4" />
+                          {t("groupTexts.compose.alsoAsGroupCta")}
+                        </Button>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">{t("groupTexts.compose.alsoAsGroupOff")}</p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
               <ConversationMessageComposer
@@ -2930,6 +3033,8 @@ export default function AdminConversations() {
                 {t("conversations.cancel")}
               </Button>
             </div>
+          )}
+          </>
           )}
         </DialogContent>
       </Dialog>

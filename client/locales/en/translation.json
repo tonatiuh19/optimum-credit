@@ -4873,6 +4873,28 @@
         "no_mms": "MMS is off"
       }
     },
-    "lineOffHint": "Group texting is off for this line. Replies still arrive here."
+    "lineOffHint": "Group texting is off for this line. Replies still arrive here.",
+    "compose": {
+      "modeLabel": "Message type",
+      "modeOne": "1:1",
+      "modeGroup": "Group",
+      "addPeople": "Add people",
+      "addPeopleHint": "Search clients and contacts, or type a number. 2–9 people.",
+      "peopleCount": "{{n}}/{{max}} people",
+      "chipOptedOut": "Texted STOP",
+      "chipInvalid": "Not a US mobile",
+      "chipOwnLine": "OFG line",
+      "chipNoPhone": "{{name}} has no phone number",
+      "chipRemove": "Remove {{name}}",
+      "blockedPeople": "Remove the flagged people before starting the group.",
+      "lineOffTitle": "Group texting isn't on for your line yet",
+      "lineOffBody": "Ask a super admin to turn it on. You can still send a 1:1 message.",
+      "manageLines": "Turn on lines",
+      "alsoAsGroupTitle": "Separate texts, not a group",
+      "alsoAsGroupBody": "Each person gets their own private text and can't see the others.",
+      "alsoAsGroupCta": "Send as one group text instead",
+      "alsoAsGroupOff": "One group text (everyone sees each other) needs group texting on your line.",
+      "created": "Group started"
+    }
   }
 }

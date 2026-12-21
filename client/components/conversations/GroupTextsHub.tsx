@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useFormik } from "formik";
-import * as Yup from "yup";
 import {
   ArrowLeft,
   Loader2,
@@ -10,7 +8,6 @@ import {
   Search,
   Send,
   Settings,
-  ShieldCheck,
   Smartphone,
   UserMinus,
   UserPlus,
@@ -22,7 +19,6 @@ import {
   addGroupMember,
   clearGroupTextErrors,
   closeGroupText,
-  createGroupText,
   fetchGroupText,
   fetchGroupTextingLines,
   fetchGroupTexts,
@@ -38,10 +34,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { formatUsPhone, groupPhonesFromText, isUsMobileForGroup, GROUP_TEXT_MAX_PEOPLE } from "@/lib/groupTexting";
+import { formatUsPhone, isUsMobileForGroup, GROUP_TEXT_MAX_PEOPLE } from "@/lib/groupTexting";
+import { GroupTextComposeForm } from "@/components/conversations/GroupTextComposeForm";
 
 const POLL_MS = 15_000;
 
@@ -57,13 +53,22 @@ function timeLabel(iso: string | null, lang: string): string {
 }
 
 /** Group texts (group MMS on staff OFG lines). Rendered inside Admin → Conversations. */
-export function GroupTextsHub({ initialGroupId, onExit }: { initialGroupId?: number | null; onExit: () => void }) {
+export function GroupTextsHub({
+  initialGroupId,
+  initialLinesOpen = false,
+  onExit,
+}: {
+  initialGroupId?: number | null;
+  /** Super admins arriving from "Turn on lines" in New message. */
+  initialLinesOpen?: boolean;
+  onExit: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const dispatch = useAppDispatch();
   const role = useAppSelector((s) => s.adminAuth.user?.role);
   const st = useAppSelector((s) => s.groupTexts);
   const [newOpen, setNewOpen] = useState(false);
-  const [linesOpen, setLinesOpen] = useState(false);
+  const [linesOpen, setLinesOpen] = useState(initialLinesOpen);
   const [membersOpen, setMembersOpen] = useState(false);
   const isSuper = role === "super_admin";
 
@@ -75,6 +80,10 @@ export function GroupTextsHub({ initialGroupId, onExit }: { initialGroupId?: num
     const h = window.setTimeout(() => void dispatch(fetchGroupTexts()), 300);
     return () => window.clearTimeout(h);
   }, [dispatch, st.search]);
+
+  useEffect(() => {
+    if (initialLinesOpen) void dispatch(fetchGroupTextingLines());
+  }, [dispatch, initialLinesOpen]);
 
   useEffect(() => {
     if (initialGroupId) void dispatch(fetchGroupText({ id: initialGroupId }));
@@ -397,48 +406,6 @@ function GroupThread({ lang, onMembers }: { lang: string; onMembers: () => void 
 function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const { lines, creating, createError } = useAppSelector((s) => s.groupTexts);
-  const schema = useMemo(
-    () =>
-      Yup.object({
-        ofg_number_id: Yup.number().required(t("groupTexts.form.lineRequired")).min(1, t("groupTexts.form.lineRequired")),
-        phones: Yup.string()
-          .required(t("groupTexts.form.phonesRequired"))
-          .test("valid", t("groupTexts.form.phonesInvalid"), (v) => groupPhonesFromText(v || "").every(isUsMobileForGroup))
-          .test("count", t("groupTexts.form.phonesCount", { max: GROUP_TEXT_MAX_PEOPLE }), (v) => {
-            const n = new Set(groupPhonesFromText(v || "").map((p) => p.replace(/\D/g, "").slice(-10))).size;
-            return n >= 2 && n <= GROUP_TEXT_MAX_PEOPLE;
-          }),
-        name: Yup.string().max(200),
-        body: Yup.string().trim().required(t("groupTexts.form.bodyRequired")).max(1600),
-        members_know_each_other: Yup.boolean().oneOf([true], t("groupTexts.form.knowRequired")),
-      }),
-    [t],
-  );
-  const formik = useFormik({
-    initialValues: { ofg_number_id: lines[0]?.id ?? 0, phones: "", name: "", body: "", members_know_each_other: false },
-    enableReinitialize: true,
-    validationSchema: schema,
-    onSubmit: async (v, helpers) => {
-      const r = await dispatch(
-        createGroupText({
-          ofg_number_id: Number(v.ofg_number_id),
-          phones: groupPhonesFromText(v.phones),
-          name: v.name.trim() || null,
-          body: v.body.trim(),
-          members_know_each_other: v.members_know_each_other,
-        }),
-      );
-      if (createGroupText.fulfilled.match(r)) {
-        helpers.resetForm();
-        onOpenChange(false);
-        void dispatch(fetchGroupTexts());
-      }
-    },
-  });
-  const count = new Set(groupPhonesFromText(formik.values.phones).map((p) => p.replace(/\D/g, "").slice(-10))).size;
-  const err = (k: keyof typeof formik.values) => (formik.touched[k] && formik.errors[k] ? String(formik.errors[k]) : null);
-
   return (
     <Dialog
       open={open}
@@ -447,7 +414,7 @@ function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         onOpenChange(v);
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Users className="w-5 h-5 text-primary" />
@@ -455,79 +422,7 @@ function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           </DialogTitle>
           <DialogDescription>{t("groupTexts.form.subtitle")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={formik.handleSubmit} className="space-y-3">
-          <label className="block text-xs font-medium text-foreground">
-            {t("groupTexts.form.line")}
-            <select
-              name="ofg_number_id"
-              value={formik.values.ofg_number_id}
-              onChange={formik.handleChange}
-              className="mt-1 w-full h-10 rounded-xl border border-input bg-background px-3 text-sm"
-            >
-              {lines.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {formatUsPhone(l.e164)} · {l.owner_name || l.friendly_name || ""}
-                </option>
-              ))}
-            </select>
-            {err("ofg_number_id") && <span className="text-destructive">{err("ofg_number_id")}</span>}
-          </label>
-          <label className="block text-xs font-medium text-foreground">
-            {t("groupTexts.form.phones")} <span className="text-muted-foreground">({count}/{GROUP_TEXT_MAX_PEOPLE})</span>
-            <Textarea
-              name="phones"
-              value={formik.values.phones}
-              onChange={formik.handleChange}
-              onBlur={formik.handleBlur}
-              placeholder={t("groupTexts.form.phonesPlaceholder")}
-              rows={3}
-              className="mt-1"
-            />
-            {err("phones") && <span className="text-destructive">{err("phones")}</span>}
-          </label>
-          <label className="block text-xs font-medium text-foreground">
-            {t("groupTexts.form.name")}
-            <input
-              name="name"
-              value={formik.values.name}
-              onChange={formik.handleChange}
-              placeholder={t("groupTexts.form.namePlaceholder")}
-              className="mt-1 w-full h-10 rounded-xl border border-input bg-background px-3 text-sm"
-            />
-          </label>
-          <label className="block text-xs font-medium text-foreground">
-            {t("groupTexts.form.body")}
-            <Textarea name="body" value={formik.values.body} onChange={formik.handleChange} onBlur={formik.handleBlur} rows={3} maxLength={1600} className="mt-1" />
-            {err("body") && <span className="text-destructive">{err("body")}</span>}
-          </label>
-          <label className="flex items-start gap-2 rounded-xl border border-border bg-muted/40 p-3 text-xs text-foreground cursor-pointer">
-            <Checkbox
-              checked={formik.values.members_know_each_other}
-              onCheckedChange={(v) => void formik.setFieldValue("members_know_each_other", v === true)}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="flex items-center gap-1 font-medium">
-                <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-                {t("groupTexts.form.know")}
-              </span>
-              <span className="text-muted-foreground">{t("groupTexts.form.knowHint")}</span>
-              {formik.submitCount > 0 && formik.errors.members_know_each_other && (
-                <span className="block text-destructive">{String(formik.errors.members_know_each_other)}</span>
-              )}
-            </span>
-          </label>
-          {createError && <p className="text-xs text-destructive">{createError}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              {t("groupTexts.cancel")}
-            </Button>
-            <Button type="submit" disabled={creating} className="gap-1.5">
-              {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              {t("groupTexts.form.submit")}
-            </Button>
-          </DialogFooter>
-        </form>
+        {open && <GroupTextComposeForm onCreated={() => onOpenChange(false)} onCancel={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
   );

@@ -1583,6 +1583,22 @@ paths:
         "400": { description: Invalid numbers, opted-out member, missing confirmation, or line not enabled }
         "403": { description: Not your line }
         "502": { description: Twilio refused }
+  /admin/group-texts/check-members:
+    post:
+      tags: [Conversations]
+      summary: Pre-check group members (valid US/Canada mobile, one of our OFG lines, opted out with STOP)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phones]
+              properties:
+                phones: { type: array, items: { type: string }, maxItems: 30 }
+      responses:
+        "200": { description: "{ members: [{ input, e164, valid, own_line, opted_out }] }" }
   /admin/group-texts/lines:
     get:
       tags: [Conversations]

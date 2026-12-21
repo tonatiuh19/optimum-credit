@@ -4873,6 +4873,28 @@
         "no_mms": "MMS desactivado"
       }
     },
-    "lineOffHint": "Los textos grupales están desactivados en esta línea. Las respuestas siguen llegando aquí."
+    "lineOffHint": "Los textos grupales están desactivados en esta línea. Las respuestas siguen llegando aquí.",
+    "compose": {
+      "modeLabel": "Tipo de mensaje",
+      "modeOne": "1:1",
+      "modeGroup": "Grupo",
+      "addPeople": "Agregar personas",
+      "addPeopleHint": "Busca clientes y contactos, o escribe un número. De 2 a 9 personas.",
+      "peopleCount": "{{n}}/{{max}} personas",
+      "chipOptedOut": "Envió STOP",
+      "chipInvalid": "No es celular de EE. UU.",
+      "chipOwnLine": "Línea de OFG",
+      "chipNoPhone": "{{name}} no tiene número de teléfono",
+      "chipRemove": "Quitar a {{name}}",
+      "blockedPeople": "Quita a las personas marcadas antes de iniciar el grupo.",
+      "lineOffTitle": "El texto en grupo aún no está activo en tu línea",
+      "lineOffBody": "Pide a un super admin que lo active. Todavía puedes enviar un mensaje 1:1.",
+      "manageLines": "Activar líneas",
+      "alsoAsGroupTitle": "Mensajes separados, no un grupo",
+      "alsoAsGroupBody": "Cada persona recibe su propio mensaje privado y no ve a los demás.",
+      "alsoAsGroupCta": "Enviar como un solo texto en grupo",
+      "alsoAsGroupOff": "Un texto en grupo (todos se ven entre sí) requiere que tu línea tenga el texto en grupo activo.",
+      "created": "Grupo iniciado"
+    }
   }
 }

@@ -3620,6 +3620,18 @@ export interface GroupTextsListResponse {
   lines: GroupTextingLine[];
 }
 
+export interface GroupMemberCheck {
+  input: string;
+  e164: string | null;
+  valid: boolean;
+  own_line: boolean;
+  opted_out: boolean;
+}
+
+export interface GroupMemberCheckResponse {
+  members: GroupMemberCheck[];
+}
+
 export interface CreateGroupTextRequest {
   ofg_number_id: number;
   phones: string[];

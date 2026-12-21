@@ -95,6 +95,8 @@ let lineId = 0;
 
 const hook = (b: Record<string, string>) =>
   request(app).post("/api/webhooks/twilio/conversations").type("form").send({ ChatServiceSid: SERVICE, ...b });
+const groupById = async (id: number) =>
+  ((await pool.query<RowDataPacket[]>(`SELECT * FROM conversations WHERE id = ?`, [id]))[0][0] as RowDataPacket);
 const groupBySid = async (sid: string) =>
   ((await pool.query<RowDataPacket[]>(`SELECT * FROM conversations WHERE twilio_conversation_sid = ?`, [sid]))[0][0] as RowDataPacket | undefined);
 
@@ -159,11 +161,33 @@ describe("group texting", () => {
     await hook({ EventType: "onMessageAdded", ConversationSid: CH(2), MessageSid: `IMvitest${R}20`, Author: C, Body: "hello 1:1" });
     expect(await groupBySid(CH(2))).toBeUndefined();
     expect(calls).toContain(`delete:${CH(2)}`);
-    const [stored] = await pool.query<RowDataPacket[]>(`SELECT id FROM conversation_messages WHERE provider_message_id = ?`, [`IMvitest${R}20`]);
-    expect(stored).toHaveLength(0); // the SMS webhook owns 1:1 texts
+    // Safety net: Twilio never called the SMS webhook → the 1:1 text is replayed into the 1:1 inbox.
+    const [stored] = await pool.query<RowDataPacket[]>(
+      `SELECT cv.is_group, cv.ofg_number_id, m.from_address FROM conversation_messages m JOIN conversations cv ON cv.id = m.conversation_id WHERE m.provider_message_id = ?`,
+      [`IMvitest${R}20`],
+    );
+    expect(stored).toHaveLength(1);
+    expect(Number(stored[0].is_group)).toBe(0);
+    expect(Number(stored[0].ofg_number_id)).toBe(lineId);
+    // Twilio then also delivers it to the SMS webhook → not shown twice.
+    await request(app).post("/api/webhooks/twilio/sms").type("form").send({ From: C, To: LINE, Body: "hello 1:1", MessageSid: `SMvitest${R}20` });
+    const [dup] = await pool.query<RowDataPacket[]>(`SELECT id FROM conversation_messages WHERE provider_message_id = ?`, [`SMvitest${R}20`]);
+    expect(dup).toHaveLength(0);
     convs.set(CH(3), { participants: [ext(C), ext(D), ours()], messages: [] });
     await hook({ EventType: "onConversationAdded", ConversationSid: CH(3), ChatServiceSid: "ISsomeoneelse" });
     expect(await groupBySid(CH(3))).toBeUndefined();
+  });
+
+  it("a 1:1 the SMS webhook already stored is not replayed again", async () => {
+    await request(app).post("/api/webhooks/twilio/sms").type("form").send({ From: D, To: LINE, Body: "webhook first", MessageSid: `SMvitest${R}21` });
+    convs.set(CH(4), { participants: [ext(D), ours()], messages: [] });
+    await hook({ EventType: "onMessageAdded", ConversationSid: CH(4), MessageSid: `IMvitest${R}21`, Author: D, Body: "webhook first" });
+    expect(calls).toContain(`delete:${CH(4)}`);
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT provider_message_id FROM conversation_messages WHERE provider_message_id IN (?)`,
+      [[`SMvitest${R}21`, `IMvitest${R}21`]],
+    );
+    expect(rows.map((r) => r.provider_message_id)).toEqual([`SMvitest${R}21`]);
   });
 
   it("the same text arriving on the 1:1 webhook is not shown twice", async () => {
@@ -370,6 +394,22 @@ describe("group texting", () => {
     }
   });
 
+  it("check-members flags our own line, bad numbers and STOP before a group is created", async () => {
+    await pool.query(`INSERT IGNORE INTO sms_opt_outs (phone_last10, phone, keyword, source) VALUES (?, ?, 'STOP', 'vitest')`, [D.slice(-10), D]);
+    const res = await request(app)
+      .post("/api/admin/group-texts/check-members")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ phones: [A, LINE, "800-555-0101", D] });
+    expect(res.status).toBe(200);
+    const by = Object.fromEntries(res.body.members.map((m: any) => [m.input, m]));
+    expect(by[A]).toMatchObject({ valid: true, own_line: false, opted_out: false });
+    expect(by[LINE]).toMatchObject({ valid: true, own_line: true });
+    expect(by["800-555-0101"]).toMatchObject({ valid: false, e164: null });
+    expect(by[D].opted_out).toBe(true);
+    await pool.query(`DELETE FROM sms_opt_outs WHERE phone_last10 = ? AND source = 'vitest'`, [D.slice(-10)]);
+    expect((await request(app).post("/api/admin/group-texts/check-members").send({ phones: [A] })).status).toBe(401);
+  });
+
   it("ATLAS: list, then send is dry-run first", async () => {
     const list: any = await executeAdminAiTool("list_group_texts", { search: "vitest group" }, { adminId: CESAR, readOnly: true });
     expect(list.ok).toBe(true);
@@ -382,5 +422,67 @@ describe("group texting", () => {
     expect(calls).toContain("send:real");
     const ro: any = await executeAdminAiTool("send_group_text", { group_id: gid, body: "x", ...OK }, { adminId: CESAR, readOnly: true });
     expect(ro.ok).toBe(false);
+  });
+
+  it("ATLAS: update_group_text (rename, add/remove member, close blocks sends, reopen) — every write dry-runs first", async () => {
+    const list: any = await executeAdminAiTool("list_group_texts", { search: "vitest group" }, { adminId: CESAR, readOnly: true });
+    const gid = list.data.groups[0].id;
+    const call = (args: Record<string, unknown>, confirm = true) =>
+      executeAdminAiTool("update_group_text", { group_id: gid, ...args, ...(confirm ? OK : {}) }, { adminId: CESAR, readOnly: false }) as Promise<any>;
+
+    const dryRename = await call({ action: "rename", name: "vitest group renamed" }, false);
+    expect(dryRename.dry_run).toBe(true);
+    expect((await groupById(gid)).group_name).not.toBe("vitest group renamed");
+    expect((await call({ action: "rename", name: "vitest group renamed" })).ok).toBe(true);
+    expect((await groupById(gid)).group_name).toBe("vitest group renamed");
+
+    const NEW = `+1951555${R}`;
+    const dryAdd = await call({ action: "add_member", phone: NEW }, false);
+    expect(dryAdd).toMatchObject({ dry_run: true, preview: { phone: NEW } });
+    expect((await call({ action: "add_member", phone: "800-555-0101" }, false)).ok).toBe(false); // same checks as the real add
+    expect((await call({ action: "add_member", phone: NEW })).ok).toBe(true);
+    const detail: any = await executeAdminAiTool("list_group_texts", { group_id: gid }, { adminId: CESAR, readOnly: true });
+    const added = detail.data.group.members.find((m: any) => m.phone_e164 === NEW && !m.removed);
+    expect(added).toBeTruthy();
+    expect((await call({ action: "remove_member", member_id: 999999999 }, false)).ok).toBe(false);
+    expect((await call({ action: "remove_member", member_id: added.id })).ok).toBe(true);
+
+    expect((await call({ action: "close" })).ok).toBe(true);
+    const blocked: any = await executeAdminAiTool("send_group_text", { group_id: gid, body: "closed?" }, { adminId: CESAR, readOnly: false });
+    expect(blocked.ok).toBe(false); // the dry-run already reports what the send would refuse
+    expect(String(blocked.message || blocked.error)).toMatch(/closed/i);
+    const forced: any = await executeAdminAiTool("send_group_text", { group_id: gid, body: "closed?", ...OK }, { adminId: CESAR, readOnly: false });
+    expect(forced.ok).toBe(false);
+    expect(calls).not.toContain("send:closed?");
+    expect((await call({ action: "reopen" })).ok).toBe(true);
+
+    const bad: any = await executeAdminAiTool("send_group_text", { group_id: gid, body: "x", media_url: "http://insecure" }, { adminId: CESAR, readOnly: false });
+    expect(bad.ok).toBe(false);
+    const ro: any = await executeAdminAiTool("update_group_text", { group_id: gid, action: "close", ...OK }, { adminId: CESAR, readOnly: true });
+    expect(ro.ok).toBe(false);
+    const [audit] = await pool.query<RowDataPacket[]>(
+      `SELECT action FROM audit_logs WHERE entity_type = 'conversation' AND entity_id = ? AND action LIKE 'group_text.%'`,
+      [gid],
+    );
+    expect(audit.map((r) => r.action)).toEqual(expect.arrayContaining(["group_text.updated", "group_text.member_added", "group_text.member_removed"]));
+    await pool.query(`DELETE FROM sms_opt_outs WHERE phone_last10 = ?`, [NEW.slice(-10)]);
+  });
+
+  it("ATLAS: list_group_texts by client_id; super admins also see every line's state", async () => {
+    const [[m]] = await pool.query<RowDataPacket[]>(
+      `SELECT gm.client_id FROM conversation_group_members gm JOIN conversations cv ON cv.id = gm.conversation_id
+       WHERE cv.ofg_number_id = ? AND gm.client_id IS NOT NULL LIMIT 1`,
+      [lineId],
+    );
+    if (m) {
+      const byClient: any = await executeAdminAiTool("list_group_texts", { client_id: Number(m.client_id) }, { adminId: CESAR, readOnly: true });
+      expect(byClient.data.groups.every((g: any) => g.members.some((x: any) => x.client_id === Number(m.client_id)))).toBe(true);
+    }
+    const none: any = await executeAdminAiTool("list_group_texts", { client_id: 2147483000 }, { adminId: CESAR, readOnly: true });
+    expect(none.data.groups).toHaveLength(0);
+    const [[me]] = await pool.query<RowDataPacket[]>(`SELECT role FROM admins WHERE id = ?`, [CESAR]);
+    if (me.role === "super_admin") {
+      expect(none.data.all_lines.some((l: any) => l.ofg_number_id === lineId && l.enabled === true)).toBe(true);
+    }
   });
 });

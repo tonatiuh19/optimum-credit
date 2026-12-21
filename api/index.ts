@@ -3267,6 +3267,7 @@ function adminAiRoleAllowed(role: string | null | undefined): boolean {
 export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "create_group_text",
   "send_group_text",
+  "update_group_text",
   "create_prospect",
   "create_contact",
   "update_contact",
@@ -3336,6 +3337,8 @@ export const ADMIN_AI_WRITE_TOOLS: ReadonlySet<string> = new Set([
 export const ADMIN_AI_SEND_TOOLS: ReadonlySet<string> = new Set([
   "create_group_text",
   "send_group_text",
+  // add_member shares everyone's number with someone new — a human approves it.
+  "update_group_text",
   "send_contact_sms",
   "send_contact_whatsapp",
   "send_contact_email",
@@ -3467,6 +3470,7 @@ WRITE TOOLS (create_prospect, create_contact, update_contact, convert_contact, s
 - Resend a published Round PDF (secure download link): use send_round_report (dry-run then confirm). Mints /api/public/round-report-pdf/:token, sends tplRoundComplete branded email (PDF attach + secure CTA) and optional twin SMS (same copy as publish). Prefer pdf_id / round_report_id / round_number from list_progress_reports or get_progress_report (has_pdf/pdf_id). Defaults include notify_partners=true (email linked referral partners with the PDF). Do NOT hand-roll URLs with send_email + send_sms. If has_pdf is false, tell staff to publish via CRM Reports → Generate — do not invent a PDF.
 - Collections: list_installments first. Discounted Zelle/cash deals (offline, no checkout code) → set_case_payment_plan so OFG balance = agreed total. Checkout promo codes for /register → create_coupon (list with list_coupons). Mark received money with update_payment_split(status=paid) or mark_paid on the plan.
 - Email: use send_email (after confirm) via the platform mailer (Resend) for CLIENTS (client_id), REFERRERS (referrer_id), or STAFF (to_admin_id / to_admin_name from search_admins). For CRM Contacts address-book people, use send_contact_email with contact_id instead. Client emails auto EMAIL case note; include_doc_upload_link mints a portal upload link (client-only). Referrer emails log on the partner record; pass client_id too to also stamp the client's file. Optional attachment: attachment_case_document_id, attachment_round_report_id, or attachment_base64+attachment_filename (one PDF/file, ~4MB max). If send_email returns no_email, call update_client to set email first. For Round progress PDFs with secure link + SMS, prefer send_round_report over send_email.
+- Group texts (one group MMS thread with 2–9 people + our OFG line, everyone sees everyone): list_group_texts (client_id / search / group_id for messages), create_group_text, send_group_text, update_group_text (rename, close, reopen, add_member, remove_member). Use them when the user wants ONE shared conversation; send_sms to each person sends separate private texts instead — say which one you are doing. Never create a group unless the staff member confirmed the people know each other. Turning group texting on for a line is only in Conversations → Group texts → Lines.
 - Inbox / outbox / alerts: list_inbox shows new inbound SMS, WhatsApp and calls across ALL lines (no client_id needed); list_outbound_messages is the send log (SMS/WhatsApp with delivery status + progress-report and send_email emails); list_admin_notifications reads staff alerts (round 6+ audit, call-forwarding failures, prospect traffic light, overdue tasks). For calls with CRM contacts or unknown callers use get_call_insights with contact_id or message_id.
 - Prospect traffic light (semáforo): list_prospects_by_temperature orders prospects Hot → Warm → Cold to plan calls (Hot = close today; Warm = review the analysis and book with Cesar; Cold = automatic follow-up only). pipeline_summary includes prospect_traffic_light counts; get_client shows lead_temperature + reasons. When a call with a prospect is booked or the analysis was reviewed with Cesar, record it with update_lead_signals (dry-run then confirm) — it turns them Hot.
 - Client status: paused = temporary hold, blocked = stopped for a problem; BOTH stop all automated client messages (staff sends still work) and blocked also locks portal login. get_client notes_excerpt shows the NEWEST notes (reason for pause/block is usually there).
@@ -5724,11 +5728,12 @@ export const ADMIN_AI_TOOLS: Array<{
   {
     name: "list_group_texts",
     description:
-      "Group texts (group MMS, 3+ people incl. our line) on the OFG lines this admin can see: name, line, members (name/phone, opted-out, removed), unread, last message. Also the lines where group texting is on (ofg_number_id for create_group_text). Pass group_id to read that group's recent messages. Read-only.",
+      "Group texts (group MMS, 3+ people incl. our line) on the OFG lines this admin can see: name, line, members (member_id, name/phone, client_id, opted-out, removed), unread, last message. Also the lines this admin can start groups from (ofg_number_id for create_group_text); super admins also get every line's group-texting state and why a line can't be turned on (turning lines on/off is only in Conversations → Group texts → Lines). Pass group_id to read that group's recent messages, client_id for the groups a client is in. Read-only.",
     input_schema: {
       type: "object",
       properties: {
         group_id: { type: "integer", description: "Read this group's messages" },
+        client_id: { type: "integer", description: "Only groups this client is a member of" },
         search: { type: "string", description: "Group name, text or part of a phone number" },
         status: { type: "string", enum: ["open", "closed"] },
       },
@@ -5755,16 +5760,35 @@ export const ADMIN_AI_TOOLS: Array<{
   {
     name: "send_group_text",
     description:
-      "Send a text to every member of a group (group_id from list_group_texts). Blocked if a member texted STOP. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+      "Send a text (optionally with one https image/PDF as media_url) to every member of a group (group_id from list_group_texts). Blocked if the group is closed, the line's group texting is off, or a member texted STOP — the dry-run reports the same blocks. ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
     input_schema: {
       type: "object",
       properties: {
         group_id: { type: "integer" },
         body: { type: "string" },
+        media_url: { type: "string", description: "Optional https image or PDF (max 5 MB)" },
         confirm: { type: "boolean" },
         confirm_phrase: { type: "string" },
       },
       required: ["group_id", "body"],
+    },
+  },
+  {
+    name: "update_group_text",
+    description:
+      "Change a group text (group_id from list_group_texts): action=rename (name, only staff see it), close / reopen, add_member (phone: US/Canada mobile; they will see everyone's number and every new reply, and phones start a new group thread when members change) or remove_member (member_id from list_group_texts). ALWAYS dry-run first (confirm=false), then confirm=true + confirm_phrase=\"CONFIRM\".",
+    input_schema: {
+      type: "object",
+      properties: {
+        group_id: { type: "integer" },
+        action: { type: "string", enum: ["rename", "close", "reopen", "add_member", "remove_member"] },
+        name: { type: "string" },
+        phone: { type: "string" },
+        member_id: { type: "integer" },
+        confirm: { type: "boolean" },
+        confirm_phrase: { type: "string" },
+      },
+      required: ["group_id", "action"],
     },
   },
   {
@@ -19885,7 +19909,18 @@ async function executeAdminAiTool(
         const body = d.body as GroupTextDetail;
         return { ok: true, data: { group: body.group, messages: body.messages.slice(-40) } };
       }
-      return coreResult(await listGroupTextsCore(ctx.adminId, { status: args.status ? String(args.status) : undefined, search: args.search ? String(args.search).slice(0, 100) : undefined }));
+      const out = await listGroupTextsCore(ctx.adminId, {
+        status: args.status ? String(args.status) : undefined,
+        search: args.search ? String(args.search).slice(0, 100) : undefined,
+        client_id: Number(args.client_id) > 0 ? Number(args.client_id) : undefined,
+      });
+      if (out.status !== 200) return coreResult(out);
+      const [[me]] = await pool.query<RowDataPacket[]>(`SELECT role FROM admins WHERE id = ? LIMIT 1`, [ctx.adminId]);
+      if (String(me?.role || "") === "super_admin") {
+        const all = await loadGroupTextingLines();
+        return { ok: true, data: { ...out.body, all_lines: all.map((l) => ({ ofg_number_id: l.id, e164: l.e164, owner: l.owner_name, enabled: l.enabled, can_enable: l.eligible, blocked_reason: l.blocked_reason })) } };
+      }
+      return coreResult(out);
     }
     if (name === "create_group_text") {
       const confirmed = adminAiWriteConfirmed(args);
@@ -19905,19 +19940,65 @@ async function executeAdminAiTool(
     if (name === "send_group_text") {
       const gid = Number(args.group_id) || 0;
       if (!gid) return { ok: false, error: "invalid_args", message: "group_id is required (see list_group_texts)" };
+      const mediaUrl = args.media_url ? String(args.media_url).trim() : null;
+      if (mediaUrl && !/^https:\/\//i.test(mediaUrl)) return { ok: false, error: "invalid_args", message: "media_url must be an https link" };
       const confirmed = adminAiWriteConfirmed(args);
       if (!confirmed.ok) {
+        const chk = await checkSendGroupText(ctx.adminId, gid, { body: String(args.body || ""), media_url: mediaUrl });
+        if ("status" in chk) return coreResult(chk);
         const d = await getGroupTextCore(ctx.adminId, gid);
         if (d.status !== 200) return coreResult(d);
         const g = (d.body as GroupTextDetail).group;
         return {
           ok: true,
           dry_run: true,
-          preview: { action: `text group "${g.name}"`, recipients: g.members.filter((m) => !m.removed).map((m) => m.display_name || m.phone_e164), body: String(args.body || "") },
+          preview: {
+            action: `text group "${g.name}"`,
+            from_line: g.line_e164,
+            recipients: g.members.filter((m) => !m.removed).map((m) => m.display_name || m.phone_e164),
+            body: chk.text,
+            media_url: mediaUrl,
+            note: "Everyone in the group sees this message and every reply.",
+          },
           message: (confirmed as { message?: string }).message,
         };
       }
-      return coreResult(await sendGroupTextCore(ctx.adminId, gid, { body: String(args.body || "") }));
+      return coreResult(await sendGroupTextCore(ctx.adminId, gid, { body: String(args.body || ""), media_url: mediaUrl }));
+    }
+    if (name === "update_group_text") {
+      const gid = Number(args.group_id) || 0;
+      const action = String(args.action || "");
+      if (!gid) return { ok: false, error: "invalid_args", message: "group_id is required (see list_group_texts)" };
+      if (!["rename", "close", "reopen", "add_member", "remove_member"].includes(action)) {
+        return { ok: false, error: "invalid_args", message: "action must be rename, close, reopen, add_member or remove_member" };
+      }
+      const d = await getGroupTextCore(ctx.adminId, gid);
+      if (d.status !== 200) return coreResult(d);
+      const g = (d.body as GroupTextDetail).group;
+      const memberId = Number(args.member_id) || 0;
+      const member = g.members.find((m) => m.id === memberId && !m.removed);
+      let preview: Record<string, unknown>;
+      if (action === "rename") {
+        const n = String(args.name || "").trim();
+        if (!n) return { ok: false, error: "invalid_args", message: "name is required to rename" };
+        preview = { action: "rename group", from: g.name, to: n.slice(0, 200) };
+      } else if (action === "close" || action === "reopen") {
+        preview = { action: `${action} group`, group: g.name, note: action === "close" ? "Closed groups can't be texted until reopened; replies still arrive." : undefined };
+      } else if (action === "add_member") {
+        const chk = await checkAddGroupMember(ctx.adminId, gid, String(args.phone || ""));
+        if ("status" in chk) return coreResult(chk);
+        preview = { action: "add to group", group: g.name, phone: chk.phone, note: "They will see everyone's number and every new reply. Phones start a new group thread when members change." };
+      } else {
+        if (!member) return { ok: false, error: "invalid_args", message: "member_id must be an active member (see list_group_texts members)" };
+        preview = { action: "remove from group", group: g.name, member: member.display_name || member.phone_e164 };
+      }
+      const confirmed = adminAiWriteConfirmed(args);
+      if (!confirmed.ok) return { ok: true, dry_run: true, preview, message: (confirmed as { message?: string }).message };
+      if (action === "rename") return coreResult(await setGroupTextStatusCore(ctx.adminId, gid, { name: String(args.name || "") }));
+      if (action === "close") return coreResult(await setGroupTextStatusCore(ctx.adminId, gid, { status: "closed" }));
+      if (action === "reopen") return coreResult(await setGroupTextStatusCore(ctx.adminId, gid, { status: "open" }));
+      if (action === "add_member") return coreResult(await addGroupMemberCore(ctx.adminId, gid, String(args.phone || "")));
+      return coreResult(await removeGroupMemberCore(ctx.adminId, gid, memberId));
     }
 
     if (name === "list_booking_calendars") {
@@ -55260,7 +55341,7 @@ async function syncGroupConversation(
   twilioSid: string,
   origin: "staff" | "phone",
   opts: { mayRelease1to1?: boolean } = {},
-): Promise<{ conversationId: number | null; created: boolean; note?: string }> {
+): Promise<{ conversationId: number | null; created: boolean; note?: string; oneToOne?: { from: string; to: string } }> {
   const serviceSid = await groupTextingServiceSid();
   if (!serviceSid) return { conversationId: null, created: false, note: "service_not_configured" };
   const conv = await groupTwilio.fetchConversation(serviceSid, twilioSid);
@@ -55287,9 +55368,9 @@ async function syncGroupConversation(
       // Twilio autocreates for every unmatched inbound on an enabled line — 1:1 stays on
       // Programmable Messaging, so release that binding. Only when a message proves the
       // participant list is complete (early events can arrive before members are attached).
-      if (opts.mayRelease1to1 && externals.length === 1) {
-        await groupTwilio.deleteConversation(serviceSid, twilioSid).catch((e: any) => console.warn("[group-texting:drop-1to1]", e?.message ?? e));
-        return { conversationId: null, created: false, note: "one_to_one_released" };
+      // The caller replays the message into the 1:1 pipeline first (safety net), then releases.
+      if (opts.mayRelease1to1 && externals.length === 1 && line) {
+        return { conversationId: null, created: false, note: "one_to_one", oneToOne: { from: externals[0].phone, to: line } };
       }
       return { conversationId: null, created: false, note: "not_a_group_yet" };
     }
@@ -55493,16 +55574,32 @@ async function processGroupTextEvent(b: Record<string, unknown>): Promise<{ stat
     return { status: "processed" };
   }
   const synced = await syncGroupConversation(sid, "phone", { mayRelease1to1: type === "onMessageAdded" });
+  const parseMedia = (): GroupTwilioMessage["media"] => {
+    try {
+      const raw = b.Media ? JSON.parse(String(b.Media)) : [];
+      return Array.isArray(raw) ? raw.map((x: any) => ({ sid: String(x.Sid || x.sid), content_type: String(x.ContentType || x.content_type || ""), filename: x.Filename ?? x.filename ?? null })) : [];
+    } catch {
+      return [];
+    }
+  };
+  if (synced.oneToOne) {
+    // Twilio autocreated a 1:1 thread on a group-enabled line. Make sure the normal 1:1 flow has
+    // the text (it may never reach /webhooks/twilio/sms), then release the binding so the next
+    // 1:1 text goes back to Programmable Messaging.
+    const replay = await replayDivertedOneToOne(serviceSid, {
+      messageSid: String(b.MessageSid || ""),
+      from: synced.oneToOne.from,
+      to: synced.oneToOne.to,
+      body: b.Body != null ? String(b.Body) : "",
+      media: parseMedia(),
+    });
+    await groupTwilio.deleteConversation(serviceSid, sid).catch((e: any) => console.warn("[group-texting:drop-1to1]", e?.message ?? e));
+    return { status: "ignored", note: `one_to_one_released:${replay}` };
+  }
   if (!synced.conversationId) return { status: "ignored", note: synced.note };
 
   if (type === "onMessageAdded") {
-    let media: GroupTwilioMessage["media"] = [];
-    try {
-      const raw = b.Media ? JSON.parse(String(b.Media)) : [];
-      media = Array.isArray(raw) ? raw.map((x: any) => ({ sid: String(x.Sid || x.sid), content_type: String(x.ContentType || x.content_type || ""), filename: x.Filename ?? x.filename ?? null })) : [];
-    } catch {
-      media = [];
-    }
+    const media = parseMedia();
     const msg: GroupTwilioMessage = {
       sid: String(b.MessageSid || ""),
       author: String(b.Author || ""),
@@ -55592,6 +55689,25 @@ async function checkCreateGroupText(
   return { line, phones: norm.phones, name, body };
 }
 
+/** Pre-check people before a group is created: valid US mobile, our own line, opted out (STOP). */
+async function checkGroupMembersCore(raw: unknown): Promise<{ status: number; body: any }> {
+  const list = (Array.isArray(raw) ? raw : []).map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 30);
+  const [lineRows] = await pool.query<RowDataPacket[]>(`SELECT e164 FROM admin_phone_numbers`);
+  const own = new Set(lineRows.map((r) => groupTextPhoneE164(String(r.e164))).filter(Boolean) as string[]);
+  const members = [];
+  for (const input of list) {
+    const e164 = groupTextPhoneE164(input);
+    members.push({
+      input,
+      e164,
+      valid: Boolean(e164),
+      own_line: Boolean(e164 && own.has(e164)),
+      opted_out: e164 ? await isSmsOptedOut(e164) : false,
+    });
+  }
+  return { status: 200, body: { members } };
+}
+
 async function createGroupTextCore(adminId: number, b: Record<string, any>): Promise<{ status: number; body: any }> {
   const chk = await checkCreateGroupText(adminId, b);
   if ("error" in chk) return { status: chk.status, body: { error: chk.error } };
@@ -55640,16 +55756,18 @@ async function createGroupTextCore(adminId: number, b: Record<string, any>): Pro
   return { status: 201, body: await loadGroupTextDetail(conversationId) };
 }
 
-async function sendGroupTextCore(
+/** Every rule a group send must pass (shared by the send and the ATLAS dry-run preview). */
+async function checkSendGroupText(
   adminId: number,
   conversationId: number,
-  b: { body?: string; media_url?: string | null; media_content_type?: string | null },
-): Promise<{ status: number; body: any }> {
+  b: { body?: string; media_url?: string | null },
+): Promise<{ status: number; body: { error: string; code?: string } } | { cv: RowDataPacket; text: string; phones: string[] }> {
   const cv = await adminCanAccessGroup(adminId, conversationId);
   if (!cv) return { status: 404, body: { error: "Group not found" } };
   if (!Number(cv.group_texting_enabled)) {
     return { status: 400, body: { error: "Group texting is off for this line", code: "line_disabled" } };
   }
+  if (String(cv.status) === "closed") return { status: 400, body: { error: "This group is closed. Reopen it first", code: "group_closed" } };
   const text = String(b.body || "").trim();
   if (!text && !b.media_url) return { status: 400, body: { error: "Message is empty" } };
   if (text.length > 1600) return { status: 400, body: { error: "Message is longer than 1,600 characters" } };
@@ -55661,6 +55779,17 @@ async function sendGroupTextCore(
   if (opted.length) {
     return { status: 400, body: { error: `Remove ${opted.map(prettyUsPhone).join(", ")} first: they opted out of texts (STOP)`, code: "member_opted_out" } };
   }
+  return { cv, text, phones };
+}
+
+async function sendGroupTextCore(
+  adminId: number,
+  conversationId: number,
+  b: { body?: string; media_url?: string | null; media_content_type?: string | null },
+): Promise<{ status: number; body: any }> {
+  const chk = await checkSendGroupText(adminId, conversationId, b);
+  if ("status" in chk) return chk;
+  const { cv, text, phones } = chk;
   const serviceSid = (await groupTextingServiceSid())!;
   let mediaSid: string | null = null;
   let mediaUrl: string | null = null;
@@ -55701,7 +55830,12 @@ async function sendGroupTextCore(
   }
 }
 
-async function addGroupMemberCore(adminId: number, conversationId: number, rawPhone: string): Promise<{ status: number; body: any }> {
+/** Every rule for adding someone to a group (shared by the add and the ATLAS dry-run preview). */
+async function checkAddGroupMember(
+  adminId: number,
+  conversationId: number,
+  rawPhone: string,
+): Promise<{ status: number; body: { error: string; code?: string } } | { cv: RowDataPacket; phone: string }> {
   const cv = await adminCanAccessGroup(adminId, conversationId);
   if (!cv) return { status: 404, body: { error: "Group not found" } };
   if (!Number(cv.group_texting_enabled)) return { status: 400, body: { error: "Group texting is off for this line", code: "line_disabled" } };
@@ -55713,6 +55847,13 @@ async function addGroupMemberCore(adminId: number, conversationId: number, rawPh
   if (phones.includes(phone)) return { status: 400, body: { error: "Already in the group" } };
   if (phones.length + 1 > GROUP_TEXT_MAX_MEMBERS) return { status: 400, body: { error: `Max ${GROUP_TEXT_MAX_MEMBERS} people` } };
   if (await isSmsOptedOut(phone)) return { status: 400, body: { error: "This number opted out of texts (STOP)" } };
+  return { cv, phone };
+}
+
+async function addGroupMemberCore(adminId: number, conversationId: number, rawPhone: string): Promise<{ status: number; body: any }> {
+  const chk = await checkAddGroupMember(adminId, conversationId, rawPhone);
+  if ("status" in chk) return chk;
+  const { cv, phone } = chk;
   try {
     const serviceSid = (await groupTextingServiceSid())!;
     const pSid = await groupTwilio.addParticipant(serviceSid, String(cv.twilio_conversation_sid), phone);
@@ -55894,7 +56035,440 @@ async function setGroupTextStatusCore(adminId: number, conversationId: number, b
   }
   if (!sets.length) return { status: 400, body: { error: "Nothing to update" } };
   await pool.query(`UPDATE conversations SET ${sets.join(", ")} WHERE id = ?`, [...args, conversationId]);
+  await pool.query(
+    `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, changes_json, status)
+     VALUES ('admin', ?, 'group_text.updated', 'conversation', ?, ?, 'success')`,
+    [adminId, conversationId, JSON.stringify({ status: b.status, name: b.name })],
+  );
   return { status: 200, body: await loadGroupTextDetail(conversationId) };
+}
+
+/**
+ * Inbound 1:1 SMS/MMS pipeline (Twilio SMS webhook body). Shared by the webhook and by group
+ * texting, which replays a 1:1 text Twilio routed to Conversations instead (autocreation on a line).
+ * `preMedia` skips the MediaUrl0 download when the caller already stored the media.
+ */
+async function processInboundSmsPayload(
+  payload: Record<string, unknown>,
+  preMedia?: { mediaUrl: string | null; mediaContentType: string | null; numMedia: number },
+): Promise<void> {
+  const from = String(payload?.From || "");
+  const to = String(payload?.To || "");
+  const body = String(payload?.Body || "");
+  const sid = String(payload?.MessageSid || "");
+  const inboundMedia = preMedia ?? (await ingestInboundTwilioMedia(payload));
+
+  // Allow MMS with empty text body
+  if (!from || (!body && inboundMedia.numMedia === 0)) {
+    return;
+  }
+
+  // Idempotent: ignore duplicate Twilio deliveries
+  if (sid) {
+    const [dup] = await pool.query<RowDataPacket[]>(
+      `SELECT id FROM conversation_messages WHERE provider_message_id = ? LIMIT 1`,
+      [sid],
+    );
+    if (dup[0]) {
+      return;
+    }
+  }
+  // Group texting: if Twilio also delivered a group text here as 1:1, the group thread
+  // already has it — don't show it twice (only exact same sender+text within 3 min).
+  if ((await groupTextInboundGuard(from, to, body)).skip) {
+    return;
+  }
+  // TCPA: keep our own STOP list (bulk / automated texts skip it); START removes.
+  await recordSmsOptKeyword(from, body);
+
+  const ofgNumber = await resolveOfgNumberByToAddress(to);
+  const ofgNumberId = ofgNumber ? Number(ofgNumber.id) : null;
+  const assigneeId =
+    ofgNumber?.assigned_admin_id != null
+      ? Number(ofgNumber.assigned_admin_id)
+      : null;
+
+  const clientId = await findClientIdByPhone(from);
+  const preview =
+    body.slice(0, 200) ||
+    (inboundMedia.mediaContentType?.startsWith("image/")
+      ? "[Image]"
+      : inboundMedia.mediaUrl
+        ? "[MMS]"
+        : "");
+
+  if (!clientId) {
+    const crmContactId = await findContactIdByPhone(from);
+    if (crmContactId) {
+      const conversationId = await getOrCreateCrmContactChannelConversation({
+        crmContactId,
+        channel: "sms",
+        ofgNumberId,
+        assignedAdminId: assigneeId,
+        reopenIfClosed: true,
+      });
+      await pool.query(
+        `INSERT INTO conversation_messages
+           (conversation_id, direction, channel, body, media_url, media_content_type,
+            from_address, to_address, provider_message_id, provider_status)
+         VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
+        [
+          conversationId,
+          body || null,
+          inboundMedia.mediaUrl,
+          inboundMedia.mediaContentType,
+          from,
+          to,
+          sid || null,
+        ],
+      );
+      await pool.query(
+        `UPDATE conversations
+         SET last_message_at = NOW(), last_message_preview = ?,
+             unread_count = unread_count + 1, status = 'open'
+         WHERE id = ?`,
+        [preview.slice(0, 200), conversationId],
+      );
+      const contactSnap = await crmContactHubSnapshot(crmContactId);
+      const inboundTs = new Date().toISOString().slice(0, 16).replace("T", " ");
+      const inboundNoteBody =
+        body ||
+        (inboundMedia.mediaContentType?.startsWith("image/")
+          ? "[Image]"
+          : inboundMedia.mediaUrl
+            ? "[MMS]"
+            : "");
+      await appendContactFileNote(
+        crmContactId,
+        formatSmsClientFileNote({
+          direction: "received",
+          ts: inboundTs,
+          peerPhone: from,
+          body: inboundNoteBody,
+          providerMessageId: sid || null,
+        }),
+      );
+      await publishConversationRealtime({
+        type: "message",
+        payload: {
+          contact_id: crmContactId,
+          conversation_id: conversationId,
+          contact: contactSnap,
+        },
+      });
+      const contactFromLabel =
+        String(contactSnap?.display_name || "").trim() || from;
+      scheduleInboundAiWork(async () => {
+        const aiContact = await tryProcessInboundAiSms({
+          conversationId,
+          ofgNumberId,
+          assignedAdminId: assigneeId,
+          crmContactId,
+          fromE164: from,
+          toE164: to,
+          inboundBody: body,
+          fromLabel: contactFromLabel,
+          linkUrl: `/admin/conversations?contact=${crmContactId}`,
+          providerMessageId: sid || null,
+        });
+        if (!aiContact.tookOver && assigneeId) {
+          await notifyAdminInboundSms({
+            adminId: assigneeId,
+            fromLabel: contactFromLabel,
+            preview,
+            linkUrl: `/admin/conversations?contact=${crmContactId}`,
+            providerMessageId: sid || null,
+          });
+        }
+        await clientCareAfterInbound({
+          conversationId, channel: "sms", contactId: crmContactId, fromE164: from, toE164: to, body,
+          displayName: contactFromLabel, linkPath: `/admin/conversations?contact=${crmContactId}`, lineAdminId: assigneeId, ofgNumberId,
+          aiReplied: aiContact.tookOver, aiAnswered: aiContact.mode === "reply" || aiContact.mode === "resolve",
+        });
+      });
+      return;
+    }
+    // Unknown queue
+    let unknownId: number;
+    const phoneVariants = phoneMatchVariants(from);
+    let existingU: RowDataPacket[] = [];
+    if (phoneVariants.length) {
+      const [found] = await pool.query<RowDataPacket[]>(
+        `SELECT id FROM conversation_unknown_contacts
+         WHERE status = 'open' AND (
+           phone_e164 IN (${phoneVariants.map(() => "?").join(",")})
+           OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone_e164,''),'+',''),'-',''),'(',''),')','') IN (${phoneVariants.map(() => "?").join(",")})
+         )
+         LIMIT 1`,
+        [
+          ...phoneVariants,
+          ...phoneVariants.map((v) => normalizePhoneDigits(v)),
+        ],
+      );
+      existingU = found;
+    }
+    if (existingU[0]) {
+      unknownId = Number(existingU[0].id);
+    } else {
+      const [insU] = await pool.query<ResultSetHeader>(
+        `INSERT INTO conversation_unknown_contacts
+           (phone_e164, ofg_number_id, status, last_message_at, last_message_preview, unread_count)
+         VALUES (?, ?, 'open', NOW(), ?, 1)`,
+        [from, ofgNumberId, preview],
+      );
+      unknownId = Number(insU.insertId);
+    }
+
+    let conversationId: number;
+    const [conv] = await pool.query<RowDataPacket[]>(
+      `SELECT id, status FROM conversations
+       WHERE unknown_contact_id = ? AND channel = 'sms' LIMIT 1`,
+      [unknownId],
+    );
+    if (conv[0]) {
+      conversationId = Number(conv[0].id);
+      if (conv[0].status !== "open") {
+        await pool.query(
+          `UPDATE conversations SET status = 'open' WHERE id = ?`,
+          [conversationId],
+        );
+      }
+    } else {
+      const [insC] = await pool.query<ResultSetHeader>(
+        `INSERT INTO conversations
+           (client_id, channel, status, assigned_admin_id, ofg_number_id, unknown_contact_id)
+         VALUES (NULL, 'sms', 'open', ?, ?, ?)`,
+        [assigneeId, ofgNumberId, unknownId],
+      );
+      conversationId = Number(insC.insertId);
+    }
+
+    await pool.query(
+      `INSERT INTO conversation_messages
+         (conversation_id, direction, channel, body, media_url, media_content_type,
+          from_address, to_address, provider_message_id, provider_status)
+       VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
+      [
+        conversationId,
+        body || null,
+        inboundMedia.mediaUrl,
+        inboundMedia.mediaContentType,
+        from,
+        to,
+        sid || null,
+      ],
+    );
+    await pool.query(
+      `UPDATE conversations SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1 WHERE id = ?`,
+      [preview, conversationId],
+    );
+    await pool.query(
+      `UPDATE conversation_unknown_contacts
+       SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1
+       WHERE id = ?`,
+      [preview, unknownId],
+    );
+
+    await publishConversationRealtime({
+      type: "inbound_unknown",
+      adminIds: assigneeId ? [assigneeId] : undefined,
+      payload: {
+        unknown_contact_id: unknownId,
+        conversation_id: conversationId,
+        contact: await unknownContactSnapshot(unknownId),
+      },
+    });
+
+    scheduleInboundAiWork(async () => {
+      const aiUnknown = await tryProcessInboundAiSms({
+        conversationId,
+        ofgNumberId,
+        assignedAdminId: assigneeId,
+        unknownContactId: unknownId,
+        fromE164: from,
+        toE164: to,
+        inboundBody: body,
+        fromLabel: from,
+        linkUrl: `/admin/conversations?unknown=${unknownId}`,
+        providerMessageId: sid || null,
+      });
+      if (!aiUnknown.tookOver && assigneeId) {
+        await notifyAdminInboundSms({
+          adminId: assigneeId,
+          fromLabel: from,
+          preview,
+          linkUrl: `/admin/conversations?unknown=${unknownId}`,
+          providerMessageId: sid || null,
+          unknownContactId: unknownId,
+        });
+      }
+      await clientCareAfterInbound({
+        conversationId, channel: "sms", unknownContactId: unknownId, fromE164: from, toE164: to, body,
+        displayName: prettyUsPhone(from), linkPath: `/admin/conversations?unknown=${unknownId}`, lineAdminId: assigneeId, ofgNumberId,
+        aiReplied: aiUnknown.tookOver, aiAnswered: aiUnknown.mode === "reply" || aiUnknown.mode === "resolve",
+      });
+    });
+
+    return;
+  }
+
+  const conversationId = await getOrCreateClientChannelConversation({
+    clientId,
+    channel: "sms",
+    ofgNumberId,
+    assignedAdminId: assigneeId,
+  });
+  // Phone shared by 2+ clients: the thread stays on this client (no re-routing),
+  // but staff get a one-time notice naming everyone on the number.
+  await noteSharedPhoneOnce(conversationId, from).catch((e) =>
+    console.warn("[sms:shared-phone-note]", e?.message || e),
+  );
+
+  // Reopen + bump unread
+  await pool.query(
+    `UPDATE conversations
+     SET status = 'open',
+         assigned_admin_id = COALESCE(assigned_admin_id, ?),
+         ofg_number_id = COALESCE(ofg_number_id, ?)
+     WHERE id = ?`,
+    [assigneeId, ofgNumberId, conversationId],
+  );
+
+  await pool.query(
+    `INSERT INTO conversation_messages
+       (conversation_id, direction, channel, body, media_url, media_content_type,
+        from_address, to_address, provider_message_id, provider_status)
+     VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
+    [
+      conversationId,
+      body || null,
+      inboundMedia.mediaUrl,
+      inboundMedia.mediaContentType,
+      from,
+      to,
+      sid || null,
+    ],
+  );
+  await pool.query(
+    `UPDATE conversations SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1 WHERE id = ?`,
+    [preview, conversationId],
+  );
+
+  const inboundTs = new Date().toISOString().slice(0, 16).replace("T", " ");
+  const inboundNoteBody =
+    body ||
+    (inboundMedia.mediaContentType?.startsWith("image/")
+      ? "[Image]"
+      : inboundMedia.mediaUrl
+        ? "[MMS]"
+        : "");
+  await appendClientFileSmsNote(
+    clientId,
+    formatSmsClientFileNote({
+      direction: "received",
+      ts: inboundTs,
+      peerPhone: from,
+      body: inboundNoteBody,
+      providerMessageId: sid || null,
+    }),
+  );
+
+  const [assigneeRows] = await pool.query<RowDataPacket[]>(
+    `SELECT assigned_admin_id FROM conversations WHERE id = ? LIMIT 1`,
+    [conversationId],
+  );
+  const notifyAdmin =
+    assigneeRows[0]?.assigned_admin_id != null
+      ? Number(assigneeRows[0].assigned_admin_id)
+      : assigneeId;
+
+  await publishConversationRealtime({
+    type: "inbound",
+    adminIds: notifyAdmin ? [notifyAdmin] : undefined,
+    payload: {
+      client_id: clientId,
+      conversation_id: conversationId,
+      contact: await conversationClientContactSnapshot(conversationId),
+    },
+  });
+
+  const [clRows] = await pool.query<RowDataPacket[]>(
+    `SELECT first_name, last_name FROM clients WHERE id = ? LIMIT 1`,
+    [clientId],
+  );
+  const fromLabel =
+    String(
+      `${clRows[0]?.first_name || ""} ${clRows[0]?.last_name || ""}`,
+    ).trim() || from;
+
+  scheduleInboundAiWork(async () => {
+    // Gate AI on OFG line owner (assigneeId), not conversation.assigned_admin_id —
+    // a reassigned thread must not run AI on Lecca/Angel lines during César-only rollout,
+    // and must not skip AI on César's line when the thread assignee differs.
+    const aiClient = await tryProcessInboundAiSms({
+      conversationId,
+      ofgNumberId,
+      assignedAdminId: assigneeId,
+      clientId,
+      fromE164: from,
+      toE164: to,
+      inboundBody: body,
+      fromLabel,
+      linkUrl: `/admin/conversations?client=${clientId}`,
+      providerMessageId: sid || null,
+    });
+    if (!aiClient.tookOver && notifyAdmin) {
+      await notifyAdminInboundSms({
+        adminId: notifyAdmin,
+        fromLabel,
+        preview,
+        linkUrl: `/admin/conversations?client=${clientId}`,
+        providerMessageId: sid || null,
+        clientId,
+      });
+    }
+    await clientCareAfterInbound({
+      conversationId, channel: "sms", clientId, fromE164: from, toE164: to, body,
+      displayName: fromLabel, linkPath: `/admin/conversations?client=${clientId}`, lineAdminId: assigneeId, ofgNumberId,
+      aiReplied: aiClient.tookOver, aiAnswered: aiClient.mode === "reply" || aiClient.mode === "resolve",
+    });
+  });
+
+}
+
+/** Seconds a diverted 1:1 waits for the regular SMS webhook before we replay it ourselves. */
+const ONE_TO_ONE_REPLAY_WAIT_MS = process.env.VITEST === "true" ? 0 : 4000;
+
+/** Same inbound 1:1 already stored (by the SMS webhook or an earlier replay) in the last 3 minutes? */
+async function oneToOneInboundAlreadyStored(from: string, to: string, body: string, replayedOnly: boolean): Promise<boolean> {
+  const [[hit]] = await pool.query<RowDataPacket[]>(
+    `SELECT m.id FROM conversation_messages m JOIN conversations cv ON cv.id = m.conversation_id
+     WHERE COALESCE(cv.is_group, 0) = 0 AND m.direction = 'inbound' AND m.from_address = ? AND m.to_address = ?
+       AND COALESCE(m.body, '') = ? AND m.created_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)
+       ${replayedOnly ? "AND m.provider_message_id LIKE 'IM%'" : ""} LIMIT 1`,
+    [from, to, body, GROUP_DUPLICATE_WINDOW_SEC],
+  );
+  return Boolean(hit);
+}
+
+/**
+ * Safety net for lines with group texting on: Twilio may route a 1:1 text into Conversations
+ * instead of the SMS webhook. Replays it through the normal 1:1 pipeline unless the webhook
+ * already stored it. Idempotent on the Conversations message SID (IM…).
+ */
+async function replayDivertedOneToOne(
+  serviceSid: string,
+  m: { messageSid: string; from: string; to: string; body: string; media: GroupTwilioMessage["media"] },
+): Promise<"already_stored" | "replayed" | "skipped"> {
+  if (!m.messageSid || (!m.body && !m.media.length)) return "skipped";
+  if (ONE_TO_ONE_REPLAY_WAIT_MS) await new Promise((r) => setTimeout(r, ONE_TO_ONE_REPLAY_WAIT_MS));
+  if (await oneToOneInboundAlreadyStored(m.from, m.to, m.body, false)) return "already_stored";
+  const stored = m.media.length ? await storeGroupMediaFromTwilio(serviceSid, m.media) : { url: null, type: null };
+  await processInboundSmsPayload(
+    { From: m.from, To: m.to, Body: m.body, MessageSid: m.messageSid, NumMedia: String(m.media.length) },
+    { mediaUrl: stored.url, mediaContentType: stored.type, numMedia: m.media.length },
+  );
+  return "replayed";
 }
 
 /**
@@ -83845,6 +84419,11 @@ function buildApp() {
     const r = await createGroupTextCore(req.auth!.id, req.body || {});
     res.status(r.status).json(r.body);
   });
+  app.post("/api/admin/group-texts/check-members", requireAdmin, denyAffiliateAccess, async (req: AuthedRequest, res) => {
+    if (!(await requireConversationsAccess(req, res))) return;
+    const r = await checkGroupMembersCore(req.body?.phones);
+    res.status(r.status).json(r.body);
+  });
   app.get("/api/admin/group-texts/lines", requireAdmin, requireSuperAdmin, async (_req: AuthedRequest, res) => {
     res.json({ lines: (await loadGroupTextingLines()).filter((l) => groupTextPhoneE164(l.e164)) });
   });
@@ -83888,394 +84467,12 @@ function buildApp() {
       res.set("Content-Type", "text/xml");
       return res.status(403).send("<Response/>");
     }
-    const from = String(req.body?.From || "");
-    const to = String(req.body?.To || "");
-    const body = String(req.body?.Body || "");
-    const sid = String(req.body?.MessageSid || "");
-    const inboundMedia = await ingestInboundTwilioMedia(
-      (req.body || {}) as Record<string, unknown>,
-    );
-
-    // Allow MMS with empty text body
-    if (!from || (!body && inboundMedia.numMedia === 0)) {
-      res.set("Content-Type", "text/xml");
-      return res.send("<Response/>");
-    }
-
-    // Idempotent: ignore duplicate Twilio deliveries
-    if (sid) {
-      const [dup] = await pool.query<RowDataPacket[]>(
-        `SELECT id FROM conversation_messages WHERE provider_message_id = ? LIMIT 1`,
-        [sid],
-      );
-      if (dup[0]) {
-        res.set("Content-Type", "text/xml");
-        return res.send("<Response/>");
-      }
-    }
-    // Group texting: if Twilio also delivered a group text here as 1:1, the group thread
-    // already has it — don't show it twice (only exact same sender+text within 3 min).
-    if ((await groupTextInboundGuard(from, to, body)).skip) {
-      res.set("Content-Type", "text/xml");
-      return res.send("<Response/>");
-    }
-    // TCPA: keep our own STOP list (bulk / automated texts skip it); START removes.
-    await recordSmsOptKeyword(from, body);
-
-    const ofgNumber = await resolveOfgNumberByToAddress(to);
-    const ofgNumberId = ofgNumber ? Number(ofgNumber.id) : null;
-    const assigneeId =
-      ofgNumber?.assigned_admin_id != null
-        ? Number(ofgNumber.assigned_admin_id)
-        : null;
-
-    const clientId = await findClientIdByPhone(from);
-    const preview =
-      body.slice(0, 200) ||
-      (inboundMedia.mediaContentType?.startsWith("image/")
-        ? "[Image]"
-        : inboundMedia.mediaUrl
-          ? "[MMS]"
-          : "");
-
-    if (!clientId) {
-      const crmContactId = await findContactIdByPhone(from);
-      if (crmContactId) {
-        const conversationId = await getOrCreateCrmContactChannelConversation({
-          crmContactId,
-          channel: "sms",
-          ofgNumberId,
-          assignedAdminId: assigneeId,
-          reopenIfClosed: true,
-        });
-        await pool.query(
-          `INSERT INTO conversation_messages
-             (conversation_id, direction, channel, body, media_url, media_content_type,
-              from_address, to_address, provider_message_id, provider_status)
-           VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
-          [
-            conversationId,
-            body || null,
-            inboundMedia.mediaUrl,
-            inboundMedia.mediaContentType,
-            from,
-            to,
-            sid || null,
-          ],
-        );
-        await pool.query(
-          `UPDATE conversations
-           SET last_message_at = NOW(), last_message_preview = ?,
-               unread_count = unread_count + 1, status = 'open'
-           WHERE id = ?`,
-          [preview.slice(0, 200), conversationId],
-        );
-        const contactSnap = await crmContactHubSnapshot(crmContactId);
-        const inboundTs = new Date().toISOString().slice(0, 16).replace("T", " ");
-        const inboundNoteBody =
-          body ||
-          (inboundMedia.mediaContentType?.startsWith("image/")
-            ? "[Image]"
-            : inboundMedia.mediaUrl
-              ? "[MMS]"
-              : "");
-        await appendContactFileNote(
-          crmContactId,
-          formatSmsClientFileNote({
-            direction: "received",
-            ts: inboundTs,
-            peerPhone: from,
-            body: inboundNoteBody,
-            providerMessageId: sid || null,
-          }),
-        );
-        await publishConversationRealtime({
-          type: "message",
-          payload: {
-            contact_id: crmContactId,
-            conversation_id: conversationId,
-            contact: contactSnap,
-          },
-        });
-        const contactFromLabel =
-          String(contactSnap?.display_name || "").trim() || from;
-        scheduleInboundAiWork(async () => {
-          const aiContact = await tryProcessInboundAiSms({
-            conversationId,
-            ofgNumberId,
-            assignedAdminId: assigneeId,
-            crmContactId,
-            fromE164: from,
-            toE164: to,
-            inboundBody: body,
-            fromLabel: contactFromLabel,
-            linkUrl: `/admin/conversations?contact=${crmContactId}`,
-            providerMessageId: sid || null,
-          });
-          if (!aiContact.tookOver && assigneeId) {
-            await notifyAdminInboundSms({
-              adminId: assigneeId,
-              fromLabel: contactFromLabel,
-              preview,
-              linkUrl: `/admin/conversations?contact=${crmContactId}`,
-              providerMessageId: sid || null,
-            });
-          }
-          await clientCareAfterInbound({
-            conversationId, channel: "sms", contactId: crmContactId, fromE164: from, toE164: to, body,
-            displayName: contactFromLabel, linkPath: `/admin/conversations?contact=${crmContactId}`, lineAdminId: assigneeId, ofgNumberId,
-            aiReplied: aiContact.tookOver, aiAnswered: aiContact.mode === "reply" || aiContact.mode === "resolve",
-          });
-        });
-        return res.type("text/xml").send("<Response></Response>");
-      }
-      // Unknown queue
-      let unknownId: number;
-      const phoneVariants = phoneMatchVariants(from);
-      let existingU: RowDataPacket[] = [];
-      if (phoneVariants.length) {
-        const [found] = await pool.query<RowDataPacket[]>(
-          `SELECT id FROM conversation_unknown_contacts
-           WHERE status = 'open' AND (
-             phone_e164 IN (${phoneVariants.map(() => "?").join(",")})
-             OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone_e164,''),'+',''),'-',''),'(',''),')','') IN (${phoneVariants.map(() => "?").join(",")})
-           )
-           LIMIT 1`,
-          [
-            ...phoneVariants,
-            ...phoneVariants.map((v) => normalizePhoneDigits(v)),
-          ],
-        );
-        existingU = found;
-      }
-      if (existingU[0]) {
-        unknownId = Number(existingU[0].id);
-      } else {
-        const [insU] = await pool.query<ResultSetHeader>(
-          `INSERT INTO conversation_unknown_contacts
-             (phone_e164, ofg_number_id, status, last_message_at, last_message_preview, unread_count)
-           VALUES (?, ?, 'open', NOW(), ?, 1)`,
-          [from, ofgNumberId, preview],
-        );
-        unknownId = Number(insU.insertId);
-      }
-
-      let conversationId: number;
-      const [conv] = await pool.query<RowDataPacket[]>(
-        `SELECT id, status FROM conversations
-         WHERE unknown_contact_id = ? AND channel = 'sms' LIMIT 1`,
-        [unknownId],
-      );
-      if (conv[0]) {
-        conversationId = Number(conv[0].id);
-        if (conv[0].status !== "open") {
-          await pool.query(
-            `UPDATE conversations SET status = 'open' WHERE id = ?`,
-            [conversationId],
-          );
-        }
-      } else {
-        const [insC] = await pool.query<ResultSetHeader>(
-          `INSERT INTO conversations
-             (client_id, channel, status, assigned_admin_id, ofg_number_id, unknown_contact_id)
-           VALUES (NULL, 'sms', 'open', ?, ?, ?)`,
-          [assigneeId, ofgNumberId, unknownId],
-        );
-        conversationId = Number(insC.insertId);
-      }
-
-      await pool.query(
-        `INSERT INTO conversation_messages
-           (conversation_id, direction, channel, body, media_url, media_content_type,
-            from_address, to_address, provider_message_id, provider_status)
-         VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
-        [
-          conversationId,
-          body || null,
-          inboundMedia.mediaUrl,
-          inboundMedia.mediaContentType,
-          from,
-          to,
-          sid || null,
-        ],
-      );
-      await pool.query(
-        `UPDATE conversations SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1 WHERE id = ?`,
-        [preview, conversationId],
-      );
-      await pool.query(
-        `UPDATE conversation_unknown_contacts
-         SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1
-         WHERE id = ?`,
-        [preview, unknownId],
-      );
-
-      await publishConversationRealtime({
-        type: "inbound_unknown",
-        adminIds: assigneeId ? [assigneeId] : undefined,
-        payload: {
-          unknown_contact_id: unknownId,
-          conversation_id: conversationId,
-          contact: await unknownContactSnapshot(unknownId),
-        },
-      });
-
-      scheduleInboundAiWork(async () => {
-        const aiUnknown = await tryProcessInboundAiSms({
-          conversationId,
-          ofgNumberId,
-          assignedAdminId: assigneeId,
-          unknownContactId: unknownId,
-          fromE164: from,
-          toE164: to,
-          inboundBody: body,
-          fromLabel: from,
-          linkUrl: `/admin/conversations?unknown=${unknownId}`,
-          providerMessageId: sid || null,
-        });
-        if (!aiUnknown.tookOver && assigneeId) {
-          await notifyAdminInboundSms({
-            adminId: assigneeId,
-            fromLabel: from,
-            preview,
-            linkUrl: `/admin/conversations?unknown=${unknownId}`,
-            providerMessageId: sid || null,
-            unknownContactId: unknownId,
-          });
-        }
-        await clientCareAfterInbound({
-          conversationId, channel: "sms", unknownContactId: unknownId, fromE164: from, toE164: to, body,
-          displayName: prettyUsPhone(from), linkPath: `/admin/conversations?unknown=${unknownId}`, lineAdminId: assigneeId, ofgNumberId,
-          aiReplied: aiUnknown.tookOver, aiAnswered: aiUnknown.mode === "reply" || aiUnknown.mode === "resolve",
-        });
-      });
-
-      res.set("Content-Type", "text/xml");
-      return res.send("<Response/>");
-    }
-
-    const conversationId = await getOrCreateClientChannelConversation({
-      clientId,
-      channel: "sms",
-      ofgNumberId,
-      assignedAdminId: assigneeId,
-    });
-    // Phone shared by 2+ clients: the thread stays on this client (no re-routing),
-    // but staff get a one-time notice naming everyone on the number.
-    await noteSharedPhoneOnce(conversationId, from).catch((e) =>
-      console.warn("[sms:shared-phone-note]", e?.message || e),
-    );
-
-    // Reopen + bump unread
-    await pool.query(
-      `UPDATE conversations
-       SET status = 'open',
-           assigned_admin_id = COALESCE(assigned_admin_id, ?),
-           ofg_number_id = COALESCE(ofg_number_id, ?)
-       WHERE id = ?`,
-      [assigneeId, ofgNumberId, conversationId],
-    );
-
-    await pool.query(
-      `INSERT INTO conversation_messages
-         (conversation_id, direction, channel, body, media_url, media_content_type,
-          from_address, to_address, provider_message_id, provider_status)
-       VALUES (?, 'inbound', 'sms', ?, ?, ?, ?, ?, ?, 'received')`,
-      [
-        conversationId,
-        body || null,
-        inboundMedia.mediaUrl,
-        inboundMedia.mediaContentType,
-        from,
-        to,
-        sid || null,
-      ],
-    );
-    await pool.query(
-      `UPDATE conversations SET last_message_at = NOW(), last_message_preview = ?, unread_count = unread_count + 1 WHERE id = ?`,
-      [preview, conversationId],
-    );
-
-    const inboundTs = new Date().toISOString().slice(0, 16).replace("T", " ");
-    const inboundNoteBody =
-      body ||
-      (inboundMedia.mediaContentType?.startsWith("image/")
-        ? "[Image]"
-        : inboundMedia.mediaUrl
-          ? "[MMS]"
-          : "");
-    await appendClientFileSmsNote(
-      clientId,
-      formatSmsClientFileNote({
-        direction: "received",
-        ts: inboundTs,
-        peerPhone: from,
-        body: inboundNoteBody,
-        providerMessageId: sid || null,
-      }),
-    );
-
-    const [assigneeRows] = await pool.query<RowDataPacket[]>(
-      `SELECT assigned_admin_id FROM conversations WHERE id = ? LIMIT 1`,
-      [conversationId],
-    );
-    const notifyAdmin =
-      assigneeRows[0]?.assigned_admin_id != null
-        ? Number(assigneeRows[0].assigned_admin_id)
-        : assigneeId;
-
-    await publishConversationRealtime({
-      type: "inbound",
-      adminIds: notifyAdmin ? [notifyAdmin] : undefined,
-      payload: {
-        client_id: clientId,
-        conversation_id: conversationId,
-        contact: await conversationClientContactSnapshot(conversationId),
-      },
-    });
-
-    const [clRows] = await pool.query<RowDataPacket[]>(
-      `SELECT first_name, last_name FROM clients WHERE id = ? LIMIT 1`,
-      [clientId],
-    );
-    const fromLabel =
-      String(
-        `${clRows[0]?.first_name || ""} ${clRows[0]?.last_name || ""}`,
-      ).trim() || from;
-
-    scheduleInboundAiWork(async () => {
-      // Gate AI on OFG line owner (assigneeId), not conversation.assigned_admin_id —
-      // a reassigned thread must not run AI on Lecca/Angel lines during César-only rollout,
-      // and must not skip AI on César's line when the thread assignee differs.
-      const aiClient = await tryProcessInboundAiSms({
-        conversationId,
-        ofgNumberId,
-        assignedAdminId: assigneeId,
-        clientId,
-        fromE164: from,
-        toE164: to,
-        inboundBody: body,
-        fromLabel,
-        linkUrl: `/admin/conversations?client=${clientId}`,
-        providerMessageId: sid || null,
-      });
-      if (!aiClient.tookOver && notifyAdmin) {
-        await notifyAdminInboundSms({
-          adminId: notifyAdmin,
-          fromLabel,
-          preview,
-          linkUrl: `/admin/conversations?client=${clientId}`,
-          providerMessageId: sid || null,
-          clientId,
-        });
-      }
-      await clientCareAfterInbound({
-        conversationId, channel: "sms", clientId, fromE164: from, toE164: to, body,
-        displayName: fromLabel, linkPath: `/admin/conversations?client=${clientId}`, lineAdminId: assigneeId, ofgNumberId,
-        aiReplied: aiClient.tookOver, aiAnswered: aiClient.mode === "reply" || aiClient.mode === "resolve",
-      });
-    });
-
+    const hookBody = (req.body || {}) as Record<string, unknown>;
+    // Group-texting safety net may have replayed this 1:1 already (Twilio delivered it to both).
+    const alreadyReplayed = await oneToOneInboundAlreadyStored(
+      String(hookBody.From || ""), String(hookBody.To || ""), String(hookBody.Body || ""), true,
+    ).catch(() => false);
+    if (!alreadyReplayed) await processInboundSmsPayload(hookBody);
     res.set("Content-Type", "text/xml");
     res.send("<Response/>");
   });
