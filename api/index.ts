@@ -54819,6 +54819,8 @@ const GROUP_TEXT_WEBHOOK_FILTERS = [
   "onParticipantAdded",
   "onParticipantRemoved",
 ];
+/** Address-configuration (autocreation) webhooks only accept per-conversation events; Twilio rejects service-level ones like onConversationAdded ("Invalid Webhook filter"). The service webhook still covers those. */
+export const GROUP_TEXT_ADDRESS_WEBHOOK_FILTERS = GROUP_TEXT_WEBHOOK_FILTERS.filter((f) => f !== "onConversationAdded");
 /** A 1:1 inbound copy of a group message (if Twilio also hits the SMS webhook) is matched within this window. */
 const GROUP_DUPLICATE_WINDOW_SEC = 180;
 
@@ -54923,7 +54925,7 @@ const realGroupTwilio: GroupTwilioAdapter = {
       "autoCreation.conversationServiceSid": serviceSid,
       "autoCreation.webhookUrl": webhookUrl,
       "autoCreation.webhookMethod": "POST",
-      "autoCreation.webhookFilters": GROUP_TEXT_WEBHOOK_FILTERS,
+      "autoCreation.webhookFilters": GROUP_TEXT_ADDRESS_WEBHOOK_FILTERS,
     };
     if (found) {
       await c.conversations.v1.addressConfigurations(found.sid).update(opts as any);
